@@ -78,7 +78,11 @@ export async function POST(request: NextRequest) {
 
         let serviceFeePct = 0;
         let meta: any = {};
-        try { meta = staff.staffMeta || {}; if (meta.serviceFeePct !== undefined) serviceFeePct = meta.serviceFeePct; } catch {}
+        try {
+            const rawMeta = staff.staffMeta;
+            meta = typeof rawMeta === "string" ? JSON.parse(rawMeta) : (rawMeta ? { ...(rawMeta as any) } : {});
+            if (meta.serviceFeePct !== undefined) serviceFeePct = meta.serviceFeePct;
+        } catch { meta = {}; }
 
         let sessionToken = undefined;
         if (staff.role === "Manablog") {
@@ -93,7 +97,7 @@ export async function POST(request: NextRequest) {
             meta.sessionToken = sessionToken;
             await prisma.staff.update({
                 where: { id: staff.id },
-                data: { staffMeta: JSON.stringify(meta) }
+                data: { staffMeta: meta }
             });
         }
 

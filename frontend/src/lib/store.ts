@@ -601,80 +601,97 @@ export const useStore = create<AppState>()(
             deleteDrug: (id) =>
                 set((state) => ({ pharmacyDrugs: state.pharmacyDrugs.filter(d => d.id !== id) })),
 
-            fetchSmartTables: async () => {
-                try {
-                    // Agar jadvallar hali bo'sh bo'lsa, avval keshdan darhol ko'rsatish (0ms)
-                    const curTables = useStore.getState().smartTables;
-                    if (!curTables || curTables.length === 0) {
+            fetchSmartTables: (() => {
+                let inFlight: Promise<void> | null = null;
+                return async () => {
+                    if (inFlight) return inFlight;
+                    inFlight = (async () => {
                         try {
-                            const cached = await getMasterCache<any[]>("smart_tables");
-                            if (cached && cached.length > 0) {
-                                set({ smartTables: cached });
-                            } else if (typeof window !== "undefined" && (window as any).ipcAPI?.getOfflineData) {
-                                const diskData = await (window as any).ipcAPI.getOfflineData().catch(() => null);
-                                if (diskData && Array.isArray(diskData.tables) && diskData.tables.length > 0) {
-                                    set({ smartTables: diskData.tables });
+                            // Agar jadvallar hali bo'sh bo'lsa, avval keshdan darhol ko'rsatish (0ms)
+                            const curTables = useStore.getState().smartTables;
+                            if (!curTables || curTables.length === 0) {
+                                try {
+                                    const cached = await getMasterCache<any[]>("smart_tables");
+                                    if (cached && cached.length > 0) {
+                                        set({ smartTables: cached });
+                                    } else if (typeof window !== "undefined" && (window as any).ipcAPI?.getOfflineData) {
+                                        const diskData = await (window as any).ipcAPI.getOfflineData().catch(() => null);
+                                        if (diskData && Array.isArray(diskData.tables) && diskData.tables.length > 0) {
+                                            set({ smartTables: diskData.tables });
+                                        }
+                                    }
+                                } catch {}
+                            }
+
+                            // Get token from store (kassir or device session)
+                            const state = useStore.getState();
+                            const token = state.kassirSession?.token || state.deviceSession?.token;
+                            const headers: Record<string, string> = {};
+                            if (token) headers["Authorization"] = `Bearer ${token}`;
+
+                            const controller = new AbortController();
+                            const timer = setTimeout(() => controller.abort(), 3500);
+
+                            const res = await fetch(`/api/eviko/tables?_t=${Date.now()}`, { headers, cache: "no-store", signal: controller.signal });
+                            clearTimeout(timer);
+
+                            if (res.status === 401) {
+                                // Token muddati tugagan yoki yaroqsiz
+                                state.kassirLogout();
+                                return;
+                            }
+                            if (res.ok) {
+                                const data = await res.json();
+                                if (data.tables) {
+                                    const mapped = data.tables.map((t: any) => ({
+                                        id: t.id,
+                                        name: t.tableNumber,
+                                        seats: t.capacity,
+                                        status: t.status,
+                                        zone: t.section || "Ichki",
+                                        order: t.order,
+                                        amount: t.amount,
+                                        since: t.since,
+                                        waiter: t.waiter || undefined,
+                                        serviceFee: t.serviceFee ?? 0,
+                                        extraPriceType: t.extraPriceType || "Qo'shimcha narx",
+                                        extraPriceValue: t.extraPriceValue ? Number(t.extraPriceValue) : 0,
+                                    }));
+                                    // Faqat ma'lumot o'zgarganda state ni yangilash — ortiqcha re-render oldini oladi
+                                    const prev = useStore.getState().smartTables;
+                                    if (JSON.stringify(prev) !== JSON.stringify(mapped)) {
+                                        set({ smartTables: mapped });
+                                    }
+                                    // Offline keshga va Electron diskiga saqlaymiz
+                                    saveMasterCache("smart_tables", mapped).catch(() => {});
+                                    if (typeof window !== "undefined" && (window as any).ipcAPI?.syncMasterData) {
+                                        (window as any).ipcAPI.syncMasterData({ tables: mapped }).catch(() => {});
+                                    }
+                                }
+                            } else {
+                                // Tarmoq xatolik bersa — oflayn keshdan o'qiymiz (faqat bo'sh bo'lsa)
+                                if (useStore.getState().smartTables.length === 0) {
+                                    const cached = await getMasterCache<any[]>("smart_tables");
+                                    if (cached && cached.length > 0) {
+                                        set({ smartTables: cached });
+                                    }
                                 }
                             }
-                        } catch {}
-                    }
-
-                    // Get token from store (kassir or device session)
-                    const state = useStore.getState();
-                    const token = state.kassirSession?.token || state.deviceSession?.token;
-                    const headers: Record<string, string> = {};
-                    if (token) headers["Authorization"] = `Bearer ${token}`;
-
-                    const controller = new AbortController();
-                    const timer = setTimeout(() => controller.abort(), 2500);
-
-                    const res = await fetch(`/api/eviko/tables?_t=${Date.now()}`, { headers, cache: "no-store", signal: controller.signal });
-                    clearTimeout(timer);
-
-                    if (res.status === 401) {
-                        // Token muddati tugagan yoki yaroqsiz
-                        state.kassirLogout();
-                        return;
-                    }
-                    if (res.ok) {
-                        const data = await res.json();
-                        if (data.tables) {
-                            const mapped = data.tables.map((t: any) => ({
-                                id: t.id,
-                                name: t.tableNumber,
-                                seats: t.capacity,
-                                status: t.status,
-                                zone: t.section || "Ichki",
-                                order: t.order,
-                                amount: t.amount,
-                                since: t.since,
-                                waiter: t.waiter || undefined,
-                                serviceFee: t.serviceFee ?? 0,
-                                extraPriceType: t.extraPriceType || "Qo'shimcha narx",
-                                extraPriceValue: t.extraPriceValue ? Number(t.extraPriceValue) : 0,
-                            }));
-                            set({ smartTables: mapped });
-                            // Offline keshga va Electron diskiga saqlaymiz
-                            saveMasterCache("smart_tables", mapped).catch(() => {});
-                            if (typeof window !== "undefined" && (window as any).ipcAPI?.syncMasterData) {
-                                (window as any).ipcAPI.syncMasterData({ tables: mapped }).catch(() => {});
+                        } catch (err) {
+                            console.warn("Failed to fetch tables online, fallback to cache:", err);
+                            if (useStore.getState().smartTables.length === 0) {
+                                const cached = await getMasterCache<any[]>("smart_tables");
+                                if (cached && cached.length > 0) {
+                                    set({ smartTables: cached });
+                                }
                             }
+                        } finally {
+                            inFlight = null;
                         }
-                    } else {
-                        // Tarmoq xatolik bersa — oflayn keshdan o'qiymiz
-                        const cached = await getMasterCache<any[]>("smart_tables");
-                        if (cached && cached.length > 0) {
-                            set({ smartTables: cached });
-                        }
-                    }
-                } catch (err) {
-                    console.warn("Failed to fetch tables online, fallback to cache:", err);
-                    const cached = await getMasterCache<any[]>("smart_tables");
-                    if (cached && cached.length > 0) {
-                        set({ smartTables: cached });
-                    }
-                }
-            },
+                    })();
+                    return inFlight;
+                };
+            })(),
 
             fetchKdsOrders: async () => {
                 try {

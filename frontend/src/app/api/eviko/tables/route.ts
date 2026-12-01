@@ -116,7 +116,7 @@ export async function PUT(request: NextRequest) {
         const { id, status, order, amount, since, waiter } = await request.json();
 
         if (!id) return NextResponse.json({ error: "id majburiy" }, { status: 400 });
-        if (status && !["free", "occupied", "reserved"].includes(status)) {
+        if (status && !["free", "occupied", "reserved", "receipt"].includes(status)) {
             return NextResponse.json({ error: "Status noto'g'ri" }, { status: 400 });
         }
         if (amount !== undefined && amount !== null && Number(amount) < 0) {

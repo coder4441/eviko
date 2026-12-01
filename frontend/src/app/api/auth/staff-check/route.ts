@@ -21,7 +21,8 @@ export async function POST(req: NextRequest) {
 
         if (staff.role === "Manablog") {
             try {
-                const meta: any = staff.staffMeta || {};
+                const rawMeta = staff.staffMeta;
+                const meta: any = typeof rawMeta === "string" ? JSON.parse(rawMeta) : (rawMeta || {});
                 if (meta.sessionToken !== sessionToken) {
                     return NextResponse.json({ valid: false });
                 }

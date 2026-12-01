@@ -281,7 +281,7 @@ function PayModal({ total, onPay, onClose, loading, servicePct = 0, canPayCash =
 
     const MIX_METHODS = METHODS;
 
-    const [method, setMethod] = useState<string>(() => METHODS[0]?.id || "cash");
+    const [method, setMethod] = useState<string>(() => METHODS[0]?.id || "");
 
     useEffect(() => {
         if (METHODS.length > 0 && !METHODS.some(m => m.id === method)) {
@@ -289,20 +289,32 @@ function PayModal({ total, onPay, onClose, loading, servicePct = 0, canPayCash =
         }
     }, [METHODS, method]);
 
-    const activeMethodObj = METHODS.find(m => m.id === method) || METHODS[0] || { id: "cash", label: "Naqd", icon: Banknote, isCash: true, isDebt: false };
-    const isCurrentCash = Boolean(activeMethodObj.isCash);
-    const isCurrentDebt = Boolean(activeMethodObj.isDebt);
+    const hasAllowedMethods = METHODS.length > 0;
+    const activeMethodObj = METHODS.find(m => m.id === method) || METHODS[0] || { id: "", label: "", icon: Banknote, isCash: false, isDebt: false };
+    const isCurrentCash = hasAllowedMethods && Boolean(activeMethodObj.isCash);
+    const isCurrentDebt = hasAllowedMethods && Boolean(activeMethodObj.isDebt);
 
     const [given, setGiven] = useState("");
     const [mixedMode, setMixedMode] = useState(false);
     const [mixPayments, setMixPayments] = useState<{method: string; amount: string}[]>(() => {
-        const first = METHODS[0]?.id || "cash";
+        const first = METHODS[0]?.id || "";
         const second = METHODS[1]?.id || first;
         return [
             { method: first, amount: "" },
             { method: second, amount: "" },
         ];
     });
+
+    useEffect(() => {
+        if (METHODS.length < 2 && mixedMode) setMixedMode(false);
+        if (METHODS.length > 0) {
+            setMixPayments(prev => prev.map((p, idx) =>
+                METHODS.some(m => m.id === p.method)
+                    ? p
+                    : { ...p, method: (METHODS[idx] || METHODS[0]).id }
+            ));
+        }
+    }, [METHODS, mixedMode]);
     
     // Qarz states
     const [customers, setCustomers] = useState<any[]>([]);
@@ -350,7 +362,7 @@ function PayModal({ total, onPay, onClose, loading, servicePct = 0, canPayCash =
     const mixChange = Math.max(0, mixTotal - grand);
     const mixHasDebt = mixPayments.some(p => METHODS.find(item => item.id === p.method)?.isDebt);
 
-    const canPay = !loading && (
+    const canPay = !loading && hasAllowedMethods && (
         (isCurrentDebt || (mixedMode && mixHasDebt)) ? selCustId !== "" : true
     ) && (
         mixedMode
@@ -362,6 +374,7 @@ function PayModal({ total, onPay, onClose, loading, servicePct = 0, canPayCash =
     const filteredCust = customers.filter(c => c.name.toLowerCase().includes(searchCust.toLowerCase()) || (c.phone && c.phone.includes(searchCust)));
 
     const handleConfirm = () => {
+        if (!hasAllowedMethods) return;
         if (mixedMode) {
             const payments = mixPayments
                 .filter(p => Number(p.amount) > 0)
@@ -374,7 +387,7 @@ function PayModal({ total, onPay, onClose, loading, servicePct = 0, canPayCash =
                     };
                 });
             // Primary method = largest payment
-            const primary = payments.sort((a, b) => b.amount - a.amount)[0]?.method || activeMethodObj.label;
+            const primary = [...payments].sort((a, b) => b.amount - a.amount)[0]?.method || activeMethodObj.label;
             onPay(primary, selCustId || undefined, payments);
         } else {
             onPay(activeMethodObj.label, selCustId || undefined);
@@ -388,13 +401,15 @@ function PayModal({ total, onPay, onClose, loading, servicePct = 0, canPayCash =
                 {/* ─── PREMIUM HEADER & TOTAL DISPLAY ─── */}
                 <div className="relative px-8 pt-8 pb-6">
                     <div className="absolute top-4 right-4 flex items-center gap-2 z-10">
-                        <button
-                            onClick={() => setMixedMode(v => !v)}
-                            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition-all ${mixedMode ? (dark ? "bg-indigo-500/20 text-indigo-400 border border-indigo-500/30" : "bg-indigo-50 text-indigo-600 border border-indigo-200") : (dark ? "bg-slate-800 text-slate-400 border border-slate-700 hover:text-slate-200" : "bg-gray-100 text-gray-500 border border-gray-200 hover:text-gray-800")}`}
-                        >
-                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
-                            Aralash
-                        </button>
+                        {METHODS.length >= 2 && (
+                            <button
+                                onClick={() => setMixedMode(v => !v)}
+                                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition-all ${mixedMode ? (dark ? "bg-indigo-500/20 text-indigo-400 border border-indigo-500/30" : "bg-indigo-50 text-indigo-600 border border-indigo-200") : (dark ? "bg-slate-800 text-slate-400 border border-slate-700 hover:text-slate-200" : "bg-gray-100 text-gray-500 border border-gray-200 hover:text-gray-800")}`}
+                            >
+                                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
+                                Aralash
+                            </button>
+                        )}
                         <button onClick={onClose} disabled={loading} className={`p-1.5 rounded-full transition-colors ${dark ? "bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-white" : "bg-gray-100 text-gray-500 hover:bg-gray-200 hover:text-black"}`}>
                             <X size={18} strokeWidth={2.5}/>
                         </button>
@@ -505,11 +520,16 @@ function PayModal({ total, onPay, onClose, loading, servicePct = 0, canPayCash =
                                 );
                             })}
                             <button
-                                onClick={() => setMixPayments([...mixPayments, { method: "card", amount: "" }])}
+                                onClick={() => setMixPayments([...mixPayments, { method: MIX_METHODS[1]?.id || MIX_METHODS[0]?.id || "", amount: "" }])}
                                 className={`w-full py-4 rounded-2xl border-2 border-dashed text-sm font-bold flex items-center justify-center gap-2 transition-all ${dark ? "border-slate-700 text-slate-400 hover:border-indigo-500/50 hover:text-indigo-400 hover:bg-indigo-500/5" : "border-gray-200 text-gray-400 hover:border-indigo-300 hover:text-indigo-500 hover:bg-indigo-50/50"}`}
                             >
                                 <Plus size={16}/> Qo'shimcha to'lov turi
                             </button>
+                        </div>
+                    ) : !hasAllowedMethods ? (
+                        <div className={`p-6 rounded-2xl border text-center ${dark ? "bg-rose-950/30 border-rose-800/50 text-rose-300" : "bg-rose-50 border-rose-200 text-rose-700"}`}>
+                            <p className="font-black text-base mb-1">To&apos;lov ruxsati yo&apos;q</p>
+                            <p className="text-xs opacity-80">Sizga Naqd, Karta yoki Nasiya to&apos;lov usullaridan birortasi ham ruxsat etilmagan. Admin paneldan ruxsat so&apos;rang.</p>
                         </div>
                     ) : (
                         /* ── ODDIY TO'LOV MODE ── */
@@ -1909,8 +1929,12 @@ export default function UbtPosPage() {
 
     // ─── OFFLINE MODE STATES & SYNC ──────────────────────────────────────────
     const [isOnline, setIsOnline] = useState<boolean>(true);
+    const isOnlineRef = useRef<boolean>(true);
+    useEffect(() => { isOnlineRef.current = isOnline; }, [isOnline]);
     const [pendingOfflineCount, setPendingOfflineCount] = useState<number>(0);
     const [isSyncingOffline, setIsSyncingOffline] = useState<boolean>(false);
+    const syncInFlightRef = useRef<boolean>(false);
+    const pingFailStreakRef = useRef<number>(0);
 
     // ── Wi-Fi Hub & App Mode ──────────────────────────────────────────────────
     const [localWifiIps, setLocalWifiIps] = useState<string[]>([]);
@@ -1931,7 +1955,8 @@ export default function UbtPosPage() {
     }, [primaryWifiIp]);
 
     const syncPendingOfflineOrders = useCallback(async () => {
-        if (typeof window === "undefined") return;
+        if (typeof window === "undefined" || syncInFlightRef.current) return;
+        syncInFlightRef.current = true;
         try {
             const pending = await getPendingOfflineOrders();
             if (!pending || pending.length === 0) {
@@ -1939,7 +1964,8 @@ export default function UbtPosPage() {
                 return;
             }
             setIsSyncingOffline(true);
-            const token = store.kassirSession?.token || store.deviceSession?.token;
+            const sessState = useStore.getState();
+            const token = sessState.kassirSession?.token || sessState.deviceSession?.token;
             const hdrs: Record<string, string> = { "Content-Type": "application/json" };
             if (token) hdrs["Authorization"] = `Bearer ${token}`;
 
@@ -1961,45 +1987,64 @@ export default function UbtPosPage() {
         } catch (e) {
             console.warn("[offlineSync]", e);
         } finally {
+            syncInFlightRef.current = false;
             setIsSyncingOffline(false);
         }
-    }, [store.kassirSession?.token, store.deviceSession?.token]);
+    }, []);
 
     useEffect(() => {
+        let pingInFlight = false;
         getPendingOrdersCount().then(c => setPendingOfflineCount(c));
 
         const checkConnection = async () => {
-            if ((window as any).ipcAPI?.checkOnline) {
-                const online = await (window as any).ipcAPI.checkOnline().catch(() => false);
-                setIsOnline(online);
-                if (online) {
-                    const cnt = await getPendingOrdersCount();
-                    setPendingOfflineCount(cnt);
-                    if (cnt > 0) syncPendingOfflineOrders();
-                }
-            } else {
-                try {
-                    const controller = new AbortController();
-                    const timeoutId = setTimeout(() => controller.abort(), 3500);
-                    const res = await fetch("/api/ping", { signal: controller.signal, cache: "no-store" });
-                    clearTimeout(timeoutId);
-                    const isOk = res.ok;
-                    setIsOnline(isOk);
-                    if (isOk) {
+            if (pingInFlight) return;
+            pingInFlight = true;
+            try {
+                if ((window as any).ipcAPI?.checkOnline) {
+                    const online = await (window as any).ipcAPI.checkOnline().catch(() => false);
+                    if (online) {
+                        pingFailStreakRef.current = 0;
+                        setIsOnline(true);
                         const cnt = await getPendingOrdersCount();
                         setPendingOfflineCount(cnt);
                         if (cnt > 0) syncPendingOfflineOrders();
+                    } else {
+                        pingFailStreakRef.current += 1;
+                        if (pingFailStreakRef.current >= 2 || !navigator.onLine) setIsOnline(false);
                     }
-                } catch {
-                    setIsOnline(false);
+                } else {
+                    const controller = new AbortController();
+                    const timeoutId = setTimeout(() => controller.abort(), 3500);
+                    try {
+                        const res = await fetch("/api/ping", { signal: controller.signal, cache: "no-store" });
+                        clearTimeout(timeoutId);
+                        if (res.ok) {
+                            pingFailStreakRef.current = 0;
+                            setIsOnline(true);
+                            const cnt = await getPendingOrdersCount();
+                            setPendingOfflineCount(cnt);
+                            if (cnt > 0) syncPendingOfflineOrders();
+                        } else {
+                            pingFailStreakRef.current += 1;
+                            if (pingFailStreakRef.current >= 2) setIsOnline(false);
+                        }
+                    } catch {
+                        clearTimeout(timeoutId);
+                        pingFailStreakRef.current += 1;
+                        if (pingFailStreakRef.current >= 2 || !navigator.onLine) setIsOnline(false);
+                    }
                 }
+            } finally {
+                pingInFlight = false;
             }
         };
 
         const handleOnline = () => {
+            pingFailStreakRef.current = 0;
             checkConnection();
         };
         const handleOffline = () => {
+            pingFailStreakRef.current = 2;
             setIsOnline(false);
         };
 
@@ -2127,8 +2172,24 @@ export default function UbtPosPage() {
     const [showReservation, setShowReservation] = useState(false);
     const [reservations, setReservations] = useState<any[]>([]);
 
+    // Ochiq turgan stolni store.smartTables bilan sinxron ushlab turish (masalan "Boshlash" taymeri yoki status yangilanganda)
+    useEffect(() => {
+        if (!selTable) return;
+        const fresh = store.smartTables.find(t => t.id === selTable.id);
+        if (fresh && (
+            fresh.status !== selTable.status ||
+            fresh.since !== selTable.since ||
+            fresh.amount !== selTable.amount ||
+            fresh.waiter !== selTable.waiter ||
+            fresh.serviceFee !== selTable.serviceFee
+        )) {
+            setSelTable(fresh);
+        }
+    }, [store.smartTables, selTable]);
+
     const fetchReservations = useCallback(async () => {
-        const token = store.kassirSession?.token || store.deviceSession?.token;
+        const sessState = useStore.getState();
+        const token = sessState.kassirSession?.token || sessState.deviceSession?.token;
         if (!token) return;
         try {
             const res = await fetch("/api/eviko/reservations", { headers: { "Authorization": `Bearer ${token}` } });
@@ -2137,7 +2198,7 @@ export default function UbtPosPage() {
                 setReservations(data.reservations || []);
             }
         } catch {}
-    }, [store.deviceSession, store.kassirSession]);
+    }, []);
 
     useEffect(() => {
         // Oflayn keshdan stollarni darhol tiklash (agar hali yuklanmagan bo'lsa)
@@ -2296,10 +2357,6 @@ export default function UbtPosPage() {
                     }, hdrs).catch(() => {});
                 }
             }
-            
-            if (selTable.status !== "free") {
-                store.fetchSmartTables();
-            }
         };
 
         if (delta < 0) { requireCancelCode(updateLocalAndDb); } 
@@ -2351,7 +2408,13 @@ export default function UbtPosPage() {
                     waiterName: store.kassirSession?.name,
                 }),
             });
-            if (res.ok) savedOnline = true;
+            if (res.ok) {
+                savedOnline = true;
+            } else if (res.status !== 502 && res.status !== 503 && res.status !== 504) {
+                const errData = await res.json().catch(() => ({}));
+                alert(errData.error || "Olib ketish to'lovida xatolik yuz berdi.");
+                return;
+            }
         } catch (e) {
             console.warn("[saveTwOrders] Serverga ulanish xatosi:", e);
         }
@@ -2401,7 +2464,13 @@ export default function UbtPosPage() {
                     customerId,
                 }),
             });
-            if (res.ok) savedOnline = true;
+            if (res.ok) {
+                savedOnline = true;
+            } else if (res.status !== 502 && res.status !== 503 && res.status !== 504) {
+                const errData = await res.json().catch(() => ({}));
+                alert(errData.error || "Dostavka buyurtmasini saqlashda xatolik yuz berdi.");
+                return;
+            }
         } catch (e) {
             console.warn("[saveDlOrders] Serverga ulanish xatosi:", e);
         }
@@ -2753,18 +2822,29 @@ export default function UbtPosPage() {
     // ─── Multi-Shot (Split Bill) state ────────────────────────────────────────
     const [tableShotMap, setTableShotMap] = useState<Record<string, TableShotState>>({});
     const [tableOrdersLoading, setTableOrdersLoading] = useState<string | null>(null);
+    const ordersFetchSeqRef = useRef<Record<string, number>>({});
 
     // Fetch table orders from DB for a specific table
     const fetchTableOrdersFromDB = useCallback(async (tableId: string) => {
-        const token = store.kassirSession?.token || store.deviceSession?.token;
+        const sessState = useStore.getState();
+        const token = sessState.kassirSession?.token || sessState.deviceSession?.token;
         const hdrs: Record<string, string> = {};
         if (token) hdrs["Authorization"] = `Bearer ${token}`;
-        setTableOrdersLoading(tableId);
+
+        const seq = (ordersFetchSeqRef.current[tableId] || 0) + 1;
+        ordersFetchSeqRef.current[tableId] = seq;
+        setTableOrdersLoading(prev => prev === tableId ? prev : tableId);
+
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 5000);
         try {
             const res = await fetch(`/api/eviko/orders-db?tableId=${tableId}&_t=${Date.now()}`, { 
                 headers: hdrs,
-                cache: "no-store" 
+                cache: "no-store",
+                signal: controller.signal,
             });
+            clearTimeout(timeoutId);
+            if (ordersFetchSeqRef.current[tableId] !== seq) return;
             if (res.ok) {
                 const data = await res.json();
                 const rawItems = Array.isArray(data.items) ? data.items : [];
@@ -2791,7 +2871,7 @@ export default function UbtPosPage() {
                     if (normalized.length > 0) {
                         // DB ma'lumotlari bilan local state ni xavfsiz birlashtirish:
                         // Foydalanuvchi ayni paytda bosgan yangi taomlar yoki oshirilgan miqdorlar aslo yo'qolib ketmasin!
-                        const merged = [...normalized];
+                        const merged = normalized.map((n: any) => ({ ...n }));
                         currentLocal.forEach((loc: any) => {
                             const ex = merged.find((m: any) => 
                                 (m.item?.id || m.id) === (loc.item?.id || loc.id) &&
@@ -2817,7 +2897,7 @@ export default function UbtPosPage() {
                     }
 
                     // Stol haqiqatan ham "free" bo'lsa va hozir tanlanmagan bo'lsa — tozalaymiz
-                    const tableState = store.smartTables?.find(t => t.id === tableId);
+                    const tableState = useStore.getState().smartTables?.find(t => t.id === tableId);
                     if (!tableState || tableState.status === "free") {
                         const cleaned = { ...prev };
                         delete cleaned[tableId];
@@ -2826,10 +2906,14 @@ export default function UbtPosPage() {
                     return prev;
                 });
             }
-        } catch {} finally {
-            setTableOrdersLoading(null);
+        } catch {
+            clearTimeout(timeoutId);
+        } finally {
+            if (ordersFetchSeqRef.current[tableId] === seq) {
+                setTableOrdersLoading(null);
+            }
         }
-    }, [store.kassirSession, store.deviceSession, store.smartTables, setTableOrders]);
+    }, [setTableOrders]);
 
     const saveTableOrders = async (orders: Record<string, any[]>, tableId?: string, newItems?: any[]) => {
         // Sync to local state immediately
@@ -3058,7 +3142,8 @@ export default function UbtPosPage() {
     }, []);
 
     const fetchTwAndDlOrders = useCallback(async () => {
-        const token = store.kassirSession?.token || store.deviceSession?.token;
+        const sessState = useStore.getState();
+        const token = sessState.kassirSession?.token || sessState.deviceSession?.token;
         const hdrs: Record<string, string> = { "Content-Type": "application/json" };
         if (token) hdrs["Authorization"] = `Bearer ${token}`;
 
@@ -3071,7 +3156,10 @@ export default function UbtPosPage() {
 
         try {
             // ─── Delivery zakazlari DB'dan ───────────────────────────────────────
-            const resDl = await fetch("/api/eviko/yetkazish", { headers: hdrs });
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 5000);
+            const resDl = await fetch("/api/eviko/yetkazish", { headers: hdrs, signal: controller.signal });
+            clearTimeout(timer);
             if (resDl.ok) {
                 const data = await resDl.json();
                 const activeOrders = Array.isArray(data.orders)
@@ -3100,7 +3188,7 @@ export default function UbtPosPage() {
                 })));
             }
         } catch {}
-    }, [store.kassirSession, store.deviceSession, playBeep]);
+    }, [playBeep]);
 
     useEffect(() => {
         const busyTables = store.smartTables.filter(t => t.order).length;
@@ -3109,24 +3197,29 @@ export default function UbtPosPage() {
     }, [store.smartTables, playBeep]);
 
     useEffect(() => {
-        store.fetchSmartTables();
+        const refreshAll = () => {
+            useStore.getState().fetchSmartTables();
+            fetchTwAndDlOrders();
+        };
+
+        refreshAll();
         fetchPrinterStatus();
-        fetchTwAndDlOrders();
 
         // ─── Jadval/buyurtma polling — har 10 soniyada ───────────────────────────
-        const ti = setInterval(() => { store.fetchSmartTables(); fetchTwAndDlOrders(); }, 10000);
+        const ti = setInterval(refreshAll, 10000);
 
         // Printer status (90 seconds)
         const pi = setInterval(() => fetchPrinterStatus(), 90000);
 
         // Session validation (60 seconds) — faqat online holatda tekshiriladi
         const si = setInterval(async () => {
-            if (!isOnline) return;
+            if (!isOnlineRef.current) return;
             const sess = useStore.getState().kassirSession;
             if (sess?.id && sess?.sessionToken) {
                 try {
                     const res = await fetch("/api/auth/staff-check", {
                         method: "POST",
+                        headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({ staffId: sess.id, sessionToken: sess.sessionToken })
                     });
                     if (res.ok) {
@@ -3142,15 +3235,9 @@ export default function UbtPosPage() {
 
         // ─── Brauzer diqqatga qaytganda DARHOL yangilanadi ───────────────────────
         const handleVisible = () => {
-            if (document.visibilityState === "visible") {
-                store.fetchSmartTables();
-                fetchTwAndDlOrders();
-            }
+            if (document.visibilityState === "visible") refreshAll();
         };
-        const handleFocus = () => {
-            store.fetchSmartTables();
-            fetchTwAndDlOrders();
-        };
+        const handleFocus = () => refreshAll();
         document.addEventListener("visibilitychange", handleVisible);
         window.addEventListener("focus", handleFocus);
 
@@ -3161,7 +3248,7 @@ export default function UbtPosPage() {
             document.removeEventListener("visibilitychange", handleVisible);
             window.removeEventListener("focus", handleFocus);
         };
-    }, [store, fetchTwAndDlOrders]);
+    }, [fetchTwAndDlOrders]);
 
     // ─── Ochiq stol buyurtmalarini DB'dan har 4 soniyada yangilash ─────────────
     // (boshqa qurilmadan — ofitsiant plansheti, boshqa kassa — qo'shilgan taomlar tez ko'rinadi)
@@ -3300,7 +3387,7 @@ export default function UbtPosPage() {
         setTimerStarting(false);
     };
 
-    const handleTablePayDirect = async (method: string, customerId?: string) => {
+    const handleTablePayDirect = async (method: string, customerId?: string, payments?: { method: string; amount: number }[]) => {
         if (!currentShift && shiftChecked) {
             alert("⚠️ Smena ochilmagan!\n\nTo'lovlarni qabul qilish va kassa hisobotlarini to'g'ri yuritish uchun avval smenani oching.");
             setShowOpenShift(true);
@@ -3310,6 +3397,11 @@ export default function UbtPosPage() {
         setTablePayLoading(true);
         const allOrders = tableOrders[selTable.id] || [];
         const activeOrders = allOrders.filter((c: any) => (c.shotId || 1) === activeShot);
+        if (activeOrders.length === 0) {
+            setTablePayLoading(false);
+            alert("Bu chek bo'sh — avval taom qo'shing");
+            return;
+        }
         
         const token = store.kassirSession?.token || store.deviceSession?.token;
         const hdrs: Record<string, string> = { "Content-Type": "application/json" };
@@ -3333,10 +3425,11 @@ export default function UbtPosPage() {
                         tableId: selTable.id,
                         items: activeOrders.filter((c: any) => c?.item).map((c: any) => ({ menuItemId: c.item.id, name: c.item.name, qty: c.qty, price: c.item.price })),
                         paymentMethod: method,
+                        payments,
                         customerId,
                         total: subtotal,
                         waiterName: store.kassirSession?.name,
-                        tableLabel: selTable.name,
+                        tableLabel: activeShot > 1 || allOrders.some((c: any) => (c.shotId || 1) !== activeShot) ? `${selTable.name} / ${activeShot}-Chek` : selTable.name,
                         serviceFee: isTimeBased ? 0 : svcPct,
                         extraFeeAmount: isTimeBased && timeFee > 0 ? timeFee : undefined,
                     }),
@@ -3368,6 +3461,7 @@ export default function UbtPosPage() {
                         printerIp: (c.item as any).printerIp,
                     })),
                     paymentMethod: method,
+                    payments,
                     total: subtotal,
                     serviceFee: isTimeBased ? 0 : svcPct,
                     extraFeeAmount: isTimeBased && timeFee > 0 ? timeFee : undefined,
@@ -3391,49 +3485,58 @@ export default function UbtPosPage() {
             }).catch(() => {});
         }
         
-        // Chek print
-        const cashierPrinter = await resolveCashierPrinter();
-
-        if (cashierPrinter && activeOrders.length > 0) {
-            const now = new Date();
-            const timeStr = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
-            sendPrintJob({
-                printerIp: cashierPrinter.ip, port: cashierPrinter.port,
-                receiptType: "client",
-                tableName: selTable.name,
-                tableZone: selTable.zone || "",
-                tableType: "Na stol",
-                waiter: store.kassirSession?.name || "",
-                time: timeStr,
-                orderNum: Math.floor(Math.random() * 9000) + 1000,
-                servicePercent: isTimeBased ? 0 : (selTable.serviceFee ?? 0),
-                paymentMethod: method,
-                cashAmount: method === "Naqd" ? grandTotal : 0,
-                cardAmount: method === "Karta" ? grandTotal : 0,
-                items: activeOrders.filter((c: any) => c?.item).map((c: any) => ({ name: c.item.name, qty: c.qty, price: c.item.price, unit: c.item.unit })),
-                total: grandTotal,
-            }, hdrs).catch(() => {});
+        // Chek print (faqat autoPrintReceipt yoqilgan bo'lsa)
+        if (autoPrintReceipt) {
+            const cashierPrinter = await resolveCashierPrinter();
+            if (cashierPrinter && activeOrders.length > 0) {
+                const now = new Date();
+                const timeStr = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+                const cashAmt = payments?.length
+                    ? payments.filter(p => checkIsCashMethod(p.method)).reduce((s, p) => s + p.amount, 0)
+                    : (checkIsCashMethod(method) ? grandTotal : 0);
+                const cardAmt = payments?.length
+                    ? payments.filter(p => !checkIsCashMethod(p.method) && !checkIsDebtMethod(p.method)).reduce((s, p) => s + p.amount, 0)
+                    : (!checkIsCashMethod(method) && !checkIsDebtMethod(method) ? grandTotal : 0);
+                sendPrintJob({
+                    printerIp: cashierPrinter.ip, port: cashierPrinter.port,
+                    receiptType: "client",
+                    tableName: selTable.name,
+                    tableZone: selTable.zone || "",
+                    tableType: "Na stol",
+                    waiter: store.kassirSession?.name || "",
+                    time: timeStr,
+                    orderNum: Math.floor(Math.random() * 9000) + 1000,
+                    servicePercent: isTimeBased ? 0 : (selTable.serviceFee ?? 0),
+                    paymentMethod: payments?.length ? "Aralash" : method,
+                    cashAmount: cashAmt,
+                    cardAmount: cardAmt,
+                    items: activeOrders.filter((c: any) => c?.item).map((c: any) => ({ name: c.item.name, qty: c.qty, price: c.item.price, unit: c.item.unit })),
+                    total: grandTotal,
+                }, hdrs).catch(() => {});
+            }
         }
         if (remainingOrders.length === 0) {
-            const updated = { ...tableOrders }; delete updated[selTable.id];
-            setTableOrders(updated);
+            setTableOrders(prev => {
+                const updated = { ...prev };
+                delete updated[selTable.id];
+                return updated;
+            });
             useStore.setState(s => ({
-                smartTables: s.smartTables.map(t => t.id === selTable.id ? { ...t, status: "free", amount: 0 } : t)
+                smartTables: s.smartTables.map(t => t.id === selTable.id ? { ...t, status: "free", amount: 0, since: null } : t)
             }));
             setSelTable(null);
             setActiveShot(1);
         } else {
-            setTableOrders({ ...tableOrders, [selTable.id]: remainingOrders });
+            setTableOrders(prev => ({ ...prev, [selTable.id]: remainingOrders }));
             setActiveShot(remainingOrders[0]?.shotId || 1);
         }
         setShowTablePay(false);
         setTablePayLoading(false);
-        setSelTable(null);
-        store.fetchSmartTables();
+        useStore.getState().fetchSmartTables();
     };
 
     // ─── Multi-shot payment ───────────────────────────────────────────────────
-    const handleShotPay = async (method: string, customerId?: string) => {
+    const handleShotPay = async (method: string, customerId?: string, payments?: { method: string; amount: number }[]) => {
         if (!currentShift && shiftChecked) {
             alert("⚠️ Smena ochilmagan!\n\nTo'lovlarni qabul qilish va kassa hisobotlarini to'g'ri yuritish uchun avval smenani oching.");
             setShowOpenShift(true);
@@ -3441,7 +3544,7 @@ export default function UbtPosPage() {
         }
         if (!selTable) return;
         const shotState = tableShotMap[selTable.id];
-        if (!shotState) { return handleTablePayDirect(method, customerId); }
+        if (!shotState) { return handleTablePayDirect(method, customerId, payments); }
 
         const activeShotObj = shotState.shots.find(s => s.id === shotState.activeShot);
         if (!activeShotObj || activeShotObj.cart.length === 0) { alert("Bu shot bo'sh — avval taom qo'shing"); return; }
@@ -3468,6 +3571,7 @@ export default function UbtPosPage() {
                         tableId: selTable.id,
                         items: activeShotObj.cart.filter((c: any) => c?.item).map((c: any) => ({ menuItemId: c.item.id, name: c.item.name, qty: c.qty, price: c.item.price })),
                         paymentMethod: method,
+                        payments,
                         customerId,
                         total: subtotal,
                         waiterName: store.kassirSession?.name,
@@ -3503,6 +3607,7 @@ export default function UbtPosPage() {
                         printerIp: (c.item as any).printerIp,
                     })),
                     paymentMethod: method,
+                    payments,
                     total: subtotal,
                     serviceFee: isTimeBased ? 0 : svcPct,
                     extraFeeAmount: isTimeBased && timeFee > 0 ? timeFee : undefined,
@@ -3515,25 +3620,32 @@ export default function UbtPosPage() {
             }
         }
 
-        // Chek chop etish (faqat shu shot uchun)
-        const shotPrinter = await resolveCashierPrinter();
-
-        if (shotPrinter && activeShotObj.cart.length > 0) {
-            const now = new Date();
-            const timeStr = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
-            sendPrintJob({
-                printerIp: shotPrinter.ip, port: shotPrinter.port, receiptType: "client",
-                tableName: `${selTable.name} / ${activeShotObj.label}`,
-                tableZone: selTable.zone || "", tableType: "Na stol",
-                waiter: store.kassirSession?.name || "",
-                time: timeStr, orderNum: Math.floor(Math.random() * 9000) + 1000,
-                servicePercent: isTimeBased ? 0 : (selTable.serviceFee ?? 0),
-                paymentMethod: method,
-                cashAmount: method === "Naqd" ? grandTotal : 0,
-                cardAmount: method === "Karta" ? grandTotal : 0,
-                items: activeShotObj.cart.filter((c: any) => c?.item).map((c: any) => ({ name: c.item.name, qty: c.qty, price: c.item.price, unit: c.item.unit })),
-                total: grandTotal,
-            }, hdrs).catch(() => {});
+        // Chek chop etish (faqat shu shot uchun va autoPrintReceipt yoqilgan bo'lsa)
+        if (autoPrintReceipt) {
+            const shotPrinter = await resolveCashierPrinter();
+            if (shotPrinter && activeShotObj.cart.length > 0) {
+                const now = new Date();
+                const timeStr = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+                const cashAmt = payments?.length
+                    ? payments.filter(p => checkIsCashMethod(p.method)).reduce((s, p) => s + p.amount, 0)
+                    : (checkIsCashMethod(method) ? grandTotal : 0);
+                const cardAmt = payments?.length
+                    ? payments.filter(p => !checkIsCashMethod(p.method) && !checkIsDebtMethod(p.method)).reduce((s, p) => s + p.amount, 0)
+                    : (!checkIsCashMethod(method) && !checkIsDebtMethod(method) ? grandTotal : 0);
+                sendPrintJob({
+                    printerIp: shotPrinter.ip, port: shotPrinter.port, receiptType: "client",
+                    tableName: `${selTable.name} / ${activeShotObj.label}`,
+                    tableZone: selTable.zone || "", tableType: "Na stol",
+                    waiter: store.kassirSession?.name || "",
+                    time: timeStr, orderNum: Math.floor(Math.random() * 9000) + 1000,
+                    servicePercent: isTimeBased ? 0 : (selTable.serviceFee ?? 0),
+                    paymentMethod: payments?.length ? "Aralash" : method,
+                    cashAmount: cashAmt,
+                    cardAmount: cardAmt,
+                    items: activeShotObj.cart.filter((c: any) => c?.item).map((c: any) => ({ name: c.item.name, qty: c.qty, price: c.item.price, unit: c.item.unit })),
+                    total: grandTotal,
+                }, hdrs).catch(() => {});
+            }
         }
 
         // Ushbu shotni paid deb belgilash
@@ -4537,10 +4649,10 @@ export default function UbtPosPage() {
                                                 // Faqat LOCAL STATE ni yangilaymiz — buyurtma faqat "TASDIQLASH" bosilgandagina bazaga saqlanadi
                                                 setTableOrders(prev => {
                                                     const existing = prev[selTable.id] || [];
-                                                    const merged = [...existing];
+                                                    const merged = existing.map((m: any) => ({ ...m }));
                                                     modCart.forEach(c => {
-                                                        const ex = merged.find((m: any) => m.item.id === c.item.id && !!m.isSaboy === !!c.isSaboy && (m.shotId || 1) === activeShot);
-                                                        if (ex) ex.qty += c.qty;
+                                                        const idx = merged.findIndex((m: any) => m.item.id === c.item.id && !!m.isSaboy === !!c.isSaboy && (m.shotId || 1) === activeShot);
+                                                        if (idx >= 0) merged[idx] = { ...merged[idx], qty: merged[idx].qty + c.qty };
                                                         else merged.push({ ...c });
                                                     });
                                                     return { ...prev, [selTable.id]: merged };
@@ -4548,6 +4660,11 @@ export default function UbtPosPage() {
                                             }}
 
                                             onPay={async (cart, method, customerId, payments) => {
+                                                if (!currentShift && shiftChecked) {
+                                                    alert("⚠️ Smena ochilmagan!\n\nTo'lovlarni qabul qilish uchun avval smenani oching.");
+                                                    setShowOpenShift(true);
+                                                    return;
+                                                }
                                                 const token = store.kassirSession?.token || store.deviceSession?.token;
                                                 const hdrs: Record<string, string> = { "Content-Type": "application/json" };
                                                 if (token) hdrs["Authorization"] = `Bearer ${token}`;
@@ -4565,12 +4682,17 @@ export default function UbtPosPage() {
                                                                 customerId,
                                                                 total: subtotal,
                                                                 waiterName: store.kassirSession?.name,
+                                                                tableLabel: selTable.name,
                                                                 serviceFee: (selTable.serviceFee ?? 0) / 100,
                                                             }),
                                                         });
                                                         if (payRes.ok) {
                                                             paidOnline = true;
                                                             fetch(`/api/eviko/orders-db?tableId=${selTable.id}`, { method: "DELETE", headers: hdrs }).catch(() => {});
+                                                        } else if (payRes.status !== 502 && payRes.status !== 503 && payRes.status !== 504) {
+                                                            const errData = await payRes.json().catch(() => ({}));
+                                                            alert(errData.error || "To'lov amalga oshmadi. Qayta urinib ko'ring.");
+                                                            return;
                                                         }
                                                     } catch (e) {
                                                         console.warn("[MenuPanel onPay] Server xatosi, offline saqlanmoqda...", e);
@@ -4602,13 +4724,16 @@ export default function UbtPosPage() {
                                                         console.error("[OFFLINE SAVE ERR]", err);
                                                     }
                                                 }
-                                                const updated = { ...tableOrders }; delete updated[selTable.id];
-                                                setTableOrders(updated);
+                                                setTableOrders(prev => {
+                                                    const updated = { ...prev };
+                                                    delete updated[selTable.id];
+                                                    return updated;
+                                                });
                                                 useStore.setState(s => ({
-                                                    smartTables: s.smartTables.map(t => t.id === selTable.id ? { ...t, status: "free", amount: 0 } : t)
+                                                    smartTables: s.smartTables.map(t => t.id === selTable.id ? { ...t, status: "free", amount: 0, since: null } : t)
                                                 }));
                                                 setSelTable(null);
-                                                store.fetchSmartTables();
+                                                useStore.getState().fetchSmartTables();
                                             }}
 
                                             kassirPrinterIp={store.kassirSession?.printerIp || store.deviceSession?.printerIp || ""}
@@ -4845,15 +4970,15 @@ export default function UbtPosPage() {
                                                             useStore.setState(s => ({
                                                                 smartTables: s.smartTables.map(t => t.id === selTable.id ? { ...t, status: "occupied" } : t)
                                                             }));
-                                                            await store.fetchSmartTables();
+                                                            await useStore.getState().fetchSmartTables();
                                                             await fetchTableOrdersFromDB(selTable.id);
+                                                            setTableConfirmed(true);
+                                                            setTimeout(() => setTableConfirmed(false), 3000);
+                                                            setSelTable(null);
                                                         } catch (e: any) {
                                                             alert("Tasdiqlashda xato: " + (e?.message || "tarmoq xatosi"));
                                                         } finally {
                                                             setTableConfirming(false);
-                                                            setTableConfirmed(true);
-                                                            setTimeout(() => setTableConfirmed(false), 3000);
-                                                            setSelTable(null);
                                                         }
                                                     }}
                                                     className={`flex items-center justify-center gap-2 h-11 rounded-2xl transition-all active:scale-[0.97] border font-bold text-[11px] uppercase tracking-wide ${
