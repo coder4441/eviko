@@ -3,7 +3,9 @@
 import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useStore, SmartTable } from "@/lib/store";
-import { UtensilsCrossed, LogOut, ChevronLeft, Plus, Minus, Send, BarChart2, RefreshCw, X, Search, Check, Clock, TrendingUp, ShoppingBag } from "lucide-react";
+import { UtensilsCrossed, LogOut, ChevronLeft, Plus, Minus, Send, BarChart2, RefreshCw, X, Search, Check, Clock, TrendingUp, ShoppingBag, Camera, Wifi } from "lucide-react";
+import WaiterLoginView from "@/components/waiter/WaiterLoginView";
+import WaiterQrScanner from "@/components/waiter/WaiterQrScanner";
 
 interface MenuItem { id: string; name: string; categoryId: string; price: number; image?: string; inStock: boolean; }
 interface Category { id: string; name: string; }
@@ -33,6 +35,7 @@ export default function MobileWaiterPage() {
     const [statsLoading, setStatsLoading] = useState(false);
     const [expandedOrder, setExpandedOrder] = useState<string | null>(null);
     const [installPrompt, setInstallPrompt] = useState<any>(null);
+    const [showScannerInHeader, setShowScannerInHeader] = useState(false);
 
     const token = store.kassirSession?.token || store.deviceSession?.token;
 
@@ -71,16 +74,7 @@ export default function MobileWaiterPage() {
     }, []);
 
     useEffect(() => {
-        if (!mounted) return;
-        if (!store.kassirSession) {
-            const checkAuth = setTimeout(() => {
-                if (!useStore.getState().kassirSession) {
-                    // Ofitsiant o'z login-paroli bilan kiradigan portal (qurilma avtorizatsiyasi emas)
-                    router.replace("/login/staff");
-                }
-            }, 100);
-            return () => clearTimeout(checkAuth);
-        }
+        if (!mounted || !store.kassirSession) return;
                 
         try {
             const sm = localStorage.getItem("mob_waiter_menu");
@@ -112,7 +106,7 @@ export default function MobileWaiterPage() {
             document.removeEventListener("visibilitychange", handleVisibilityChange);
         };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [mounted, store.kassirSession, router]);
+    }, [mounted, store.kassirSession]);
 
     useEffect(() => { if (menu.length > 0) localStorage.setItem("mob_waiter_menu", JSON.stringify({m: menu, c: cats})); }, [menu, cats]);
     useEffect(() => { localStorage.setItem("mob_waiter_cart", JSON.stringify(cart)); }, [cart]);
@@ -158,17 +152,30 @@ export default function MobileWaiterPage() {
         }
     }, []);
 
-    // Sessiya yo'q yoki hali yuklanmoqda — oppoq ekran o'rniga spinner ko'rsatamiz
-    if (!mounted || !store.kassirSession) {
+    // Sessiya yo'q yoki hali yuklanmoqda — WaiterLoginView yoki spinner ko'rsatamiz
+    if (!mounted) {
         return (
-            <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 gap-3">
-                <div className="w-10 h-10 border-[3px] border-blue-200 border-t-blue-600 rounded-full animate-spin" />
+            <div className="min-h-screen flex flex-col items-center justify-center bg-slate-950 gap-3">
+                <div className="w-10 h-10 border-[3px] border-blue-500/30 border-t-blue-500 rounded-full animate-spin" />
                 <p className="text-slate-400 text-xs font-bold tracking-widest uppercase">Yuklanmoqda...</p>
             </div>
         );
     }
+
+    // Sessiya yo'q bo'lsa — to'g'ridan-to'g'ri Ofitsiant Kirish va QR Skaner oynasini ko'rsatamiz
+    if (!store.kassirSession) {
+        return (
+            <WaiterLoginView
+                onLoginSuccess={() => {
+                    store.fetchSmartTables();
+                    fetchMenu();
+                }}
+            />
+        );
+    }
+
     const sess = store.kassirSession;
-    const handleLogout = () => { store.kassirLogout(); router.push("/login/staff"); };
+    const handleLogout = () => { store.kassirLogout(); };
 
     const changeQty = (id: string, name: string, price: number, delta: number) => {
         setCart(prev => {
@@ -302,13 +309,23 @@ export default function MobileWaiterPage() {
                         </div>
                     </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
+                    {/* QR Skaner tugmasi */}
+                    <button
+                        onClick={() => setShowScannerInHeader(true)}
+                        className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-600 border border-blue-200 text-[10px] font-bold active:scale-95 transition-all"
+                        title="Kassa QR kodini qayta skanerlash"
+                    >
+                        <Camera size={13} />
+                        <span className="font-mono text-[10px]">QR</span>
+                    </button>
+
                     {installPrompt && (
                         <button onClick={handleInstall} className="px-3 py-1.5 bg-emerald-500 text-white text-[10px] font-bold rounded-lg shadow-sm active:scale-95 transition-all animate-pulse">
                             O'rnatish
                         </button>
                     )}
-                    <button onClick={handleLogout} className="w-9 h-9 rounded-full bg-slate-50 border border-slate-200 flex items-center justify-center text-slate-500 active:scale-95 transition-all">
+                    <button onClick={handleLogout} className="w-9 h-9 rounded-full bg-slate-50 border border-slate-200 flex items-center justify-center text-slate-500 active:scale-95 transition-all" title="Chiqish">
                         <LogOut size={15} />
                     </button>
                 </div>
@@ -321,6 +338,31 @@ export default function MobileWaiterPage() {
                         </button>
                     ))}
                 </div>
+            )}
+
+            {/* Header ichidan ochiladigan QR Skaner modal */}
+            {showScannerInHeader && (
+                <WaiterQrScanner
+                    onScan={(decoded) => {
+                        setShowScannerInHeader(false);
+                        if (!decoded) return;
+                        try {
+                            let clean = decoded.trim();
+                            if (!clean.startsWith("http://") && !clean.startsWith("https://")) clean = `http://${clean}`;
+                            const parsed = new URL(clean);
+                            if (typeof window !== "undefined" && window.location.origin !== parsed.origin) {
+                                window.location.href = `${parsed.origin}/mobile/waiter`;
+                            } else {
+                                store.fetchSmartTables();
+                                fetchMenu();
+                                alert(`✅ Kassa bilan ulandi (${parsed.host})!`);
+                            }
+                        } catch (e) {
+                            alert("QR kod noto'g'ri: " + decoded);
+                        }
+                    }}
+                    onClose={() => setShowScannerInHeader(false)}
+                />
             )}
         </header>
     );

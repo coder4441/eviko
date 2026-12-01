@@ -25,6 +25,11 @@ export async function GET(request: Request) {
                 plan: true,
                 status: true,
                 createdAt: true,
+                expiresAt: true,
+                address: true,
+                isTrial: true,
+                balance: true,
+                settings: true,
             },
             orderBy: {
                 createdAt: "desc"

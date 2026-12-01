@@ -54,7 +54,15 @@ export async function GET(request: NextRequest) {
                 const parsed = JSON.parse(ord.description);
                 // Support both old format (plain array) and new format ({waiterName, items})
                 const items = Array.isArray(parsed) ? parsed : (parsed.items ?? []);
-                if (Array.isArray(items)) allItems.push(...items);
+                const ordShotId = (!Array.isArray(parsed) && parsed.shotId) ? parsed.shotId : 1;
+                if (Array.isArray(items)) {
+                    for (const it of items) {
+                        allItems.push({
+                            ...it,
+                            shotId: it.shotId || ordShotId || 1,
+                        });
+                    }
+                }
             } catch {}
         }
 
@@ -77,7 +85,19 @@ export async function GET(request: NextRequest) {
             if ((m.printedQty || 0) > (m.qty || 0)) m.printedQty = m.qty;
         }
 
-        const finalItems = Object.values(merged);
+        const finalItems = Object.values(merged).map((m: any) => ({
+            ...m,
+            item: m.item ?? {
+                id: m.id || "",
+                name: m.name || "",
+                price: m.price || 0,
+                unit: m.unit || "ta",
+            },
+            qty: m.qty || 1,
+            shotId: m.shotId || 1,
+            isSaboy: !!m.isSaboy,
+            printedQty: m.printedQty || 0,
+        }));
         console.log(`[orders-db GET] Returning ${finalItems.length} items for table ${tableId}`);
         return NextResponse.json({ items: finalItems });
     } catch (error) {

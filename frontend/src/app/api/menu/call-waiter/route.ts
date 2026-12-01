@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
                 where: { id: smartTable.id },
                 data: {
                     status: "Chaqiruv",
-                    order: `🔔 Ofitsiant chaqirildi (${new Date().toLocaleTimeString("uz-UZ", { hour: "2-digit", minute: "2-digit" })})`
+                    order: `[Chaqiruv] Ofitsiant chaqirildi (${new Date().toLocaleTimeString("uz-UZ", { hour: "2-digit", minute: "2-digit" })})`
                 }
             });
         }
@@ -47,7 +47,7 @@ export async function POST(request: NextRequest) {
                 data: {
                     tenantId: tenant.id,
                     tableId: smartTable.id,
-                    description: notes ? `🔔 Ofitsiant chaqiruvi: ${notes}` : `🔔 Ofitsiant chaqiruvi (${tableStr}-stol)`,
+                    description: notes ? `[Chaqiruv] Ofitsiant chaqiruvi: ${notes}` : `[Chaqiruv] Ofitsiant chaqiruvi (${tableStr}-stol)`,
                     status: "pending",
                     priority: "high"
                 }

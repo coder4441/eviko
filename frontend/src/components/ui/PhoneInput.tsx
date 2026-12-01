@@ -69,7 +69,16 @@ export const PhoneInput: React.FC<PhoneInputProps> = ({
     };
 
     const handleLocalChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const newLocal = e.target.value;
+        let newLocal = e.target.value;
+        for (const c of COUNTRY_CODES) {
+            if (newLocal.startsWith(c.code)) {
+                newLocal = newLocal.slice(c.code.length).trimStart();
+                break;
+            } else if (newLocal.startsWith(c.code.replace('+', ''))) {
+                newLocal = newLocal.slice(c.code.replace('+', '').length).trimStart();
+                break;
+            }
+        }
         setState({ code, local: newLocal });
         const combined = `${code}${newLocal.startsWith(' ') || !newLocal ? newLocal : ' ' + newLocal}`;
         onChange(combined);

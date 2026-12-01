@@ -1,86 +1,52 @@
-const CACHE_NAME = 'eviko-v1';
-const STATIC_ASSETS = [
-  '/manifest.json',
-  '/eviko-logo-white.svg',
-];
+// Service Worker for EVIKO PWA
+const CACHE_NAME = 'eviko-v3';
 
-// Install: cache static assets
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS))
-  );
   self.skipWaiting();
 });
 
-// Activate: clean old caches
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-    )
+    caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
   );
   self.clients.claim();
 });
 
-// Fetch strategy:
-// - API requests: Network only (always fresh data, never cache)
-// - Navigation (HTML pages): Network first, NO cache fallback for 4xx/5xx
-// - Static assets: Stale-while-revalidate (only cache 2xx responses)
 self.addEventListener('fetch', (event) => {
+  // Let the browser handle non-GET requests natively
+  if (event.request.method !== 'GET') return;
+
   const url = new URL(event.request.url);
+  if (!url.protocol.startsWith('http')) return;
 
-  // Skip non-GET requests entirely
-  if (event.request.method !== 'GET') {
+  // Never intercept Next.js chunks, webpack, HMR, or API routes
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/_next/')) {
     return;
   }
 
-  // Skip non-HTTP protocols (e.g. chrome-extension://)
-  if (!url.protocol.startsWith('http')) {
-    return;
-  }
-
-  // Skip API routes — always go to network
-  if (url.pathname.startsWith('/api/')) {
-    return;
-  }
-
-  // Network first for all navigation requests (HTML pages)
+  // Only handle navigation requests (HTML pages) to provide safe offline fallback
   if (event.request.mode === 'navigate') {
     event.respondWith(
-      fetch(event.request)
-        .then((response) => {
-          // Only return valid responses — do NOT cache or serve 4xx/5xx from SW
-          return response;
-        })
-        .catch(() => {
-          // Offline fallback: try cached root only for genuine network failures
-          return caches.match('/').then((cached) => {
-            if (cached) return cached;
-            // If nothing in cache, let browser handle it normally
-            return new Response('Offline', { status: 503, statusText: 'Service Unavailable' });
-          });
-        })
+      (async () => {
+        try {
+          return await fetch(event.request);
+        } catch (err) {
+          const cached = await caches.match(event.request);
+          if (cached) return cached;
+          return new Response(
+            '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>EVIKO</title></head><body style="font-family:sans-serif;background:#050b16;color:#f4f8ff;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;padding:20px;text-align:center;"><div><h1 style="color:#22c8ff;font-size:24px;">EVIKO POS</h1><p style="color:#9aabc2;margin:16px 0;">Internet aloqasi mavjud emas. Iltimos aloqani tekshirib qayta urinib ko‘ring.</p><button onclick="location.reload()" style="background:#087bff;color:#fff;border:none;padding:12px 24px;border-radius:10px;font-weight:700;cursor:pointer;">Qayta yuklash</button></div></body></html>',
+            {
+              status: 200,
+              headers: { 'Content-Type': 'text/html; charset=utf-8' }
+            }
+          );
+        }
+      })()
     );
     return;
   }
 
-  // Cache first for static assets (CSS, JS, images, fonts)
-  // IMPORTANT: Only cache successful (2xx) responses
-  event.respondWith(
-    caches.match(event.request).then((cached) => {
-      const fetchPromise = fetch(event.request).then((response) => {
-        // Only cache valid 200 OK responses and explicitly avoid opaque (status 0) or partial (206) responses
-        if (response && response.status === 200 && (response.type === 'basic' || response.type === 'cors')) {
-          const cloned = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, cloned)).catch(console.error);
-        }
-        return response;
-      }).catch((err) => {
-        console.error('SW Fetch error:', err);
-        if (cached) return cached;
-        return new Response('Offline', { status: 503, statusText: 'Service Unavailable' });
-      });
-      return cached || fetchPromise;
-    })
-  );
+  // All other assets (images, fonts, scripts) are handled natively by the browser
 });
+
+

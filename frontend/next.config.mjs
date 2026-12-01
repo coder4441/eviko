@@ -38,23 +38,33 @@ const nextConfig = {
     async redirects() {
         return [
             {
+                source: '/smart-pos',
+                destination: '/eviko-pos',
+                permanent: true,
+            },
+            {
+                source: '/smart-pos/:path*',
+                destination: '/eviko-pos/:path*',
+                permanent: true,
+            },
+            {
                 source: '/ubt-pos',
-                destination: '/smart-pos',
+                destination: '/eviko-pos',
                 permanent: true,
             },
             {
                 source: '/ubt-pos/:path*',
-                destination: '/smart-pos/:path*',
+                destination: '/eviko-pos/:path*',
                 permanent: true,
             },
             {
                 source: '/ubt',
-                destination: '/smart',
+                destination: '/',
                 permanent: true,
             },
             {
                 source: '/ubt/:path*',
-                destination: '/smart/:path*',
+                destination: '/:path*',
                 permanent: true,
             },
         ];

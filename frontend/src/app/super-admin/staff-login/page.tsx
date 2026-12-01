@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Lock, Phone, User as UserIcon, ArrowRight, ShieldCheck, ChevronDown, Check, Hash } from "lucide-react";
 import { useSuperAdminStore } from "@/lib/superAdminStore";
 import { PhoneInput } from "@/components/ui/PhoneInput";
+import Eviko3DLogo from "@/components/ui/Eviko3DLogo";
 
 type StaffRole = "Menejer" | "Agent" | "Texnik Yordam" | "Moliyachi" | "Super Admin";
 const AVAILABLE_ROLES: StaffRole[] = ["Super Admin", "Menejer", "Agent", "Texnik Yordam", "Moliyachi"];
@@ -92,9 +93,15 @@ export default function StaffLoginPage() {
 
             const success = login(data.user);
             if (success) {
-                // window.location.href ishlatamiz — router.push cookie ni
-                // o'rnatilmasdan sahifani o'zgartirishi mumkin
-                window.location.href = "/super-admin";
+                if (data.user.role === "Agent") {
+                    window.location.href = "/agent-portal";
+                } else if (data.user.role === "Texnik Yordam") {
+                    window.location.href = "/support-portal";
+                } else if (data.user.role === "Moliyachi") {
+                    window.location.href = "/finance-portal";
+                } else {
+                    window.location.href = "/super-admin";
+                }
                 return;
             } else {
                 setError("Tizimga kirishda noma'lum xatolik");
@@ -115,11 +122,11 @@ export default function StaffLoginPage() {
 
             <div className="w-full max-w-md p-6 relative z-10 animate-fade-in">
                 <div className="text-center mb-8">
-                    <div className="w-16 h-16 rounded-2xl overflow-hidden bg-sky-500/10 border border-sky-500/20 flex items-center justify-center mx-auto mb-4 hover:scale-105 transition-transform duration-300 shadow-[0_0_30px_rgba(14,165,233,0.3)]">
-                        <ShieldCheck size={32} className="text-sky-400" />
+                    <div className="flex justify-center mb-4">
+                        <Eviko3DLogo size="lg" variant="dark" href="/super-admin/staff-login" />
                     </div>
-                    <h1 className="text-2xl font-bold text-sky-500 tracking-tight">Xodim Sifatida Kirish</h1>
-                    <p className="text-slate-400 mt-2 text-sm">EVIKO Super Admin Platformasi</p>
+                    <h1 className="text-xl font-bold text-white tracking-tight">Xodim Sifatida Kirish</h1>
+                    <p className="text-slate-400 mt-1 text-xs">Platforma boshqaruvi va xodimlar kabineti</p>
                 </div>
 
                 <div className="relative mb-6 z-50">

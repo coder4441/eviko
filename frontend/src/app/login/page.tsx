@@ -8,6 +8,7 @@ import { useFrontendStore } from "@/lib/frontend/store";
 import { useStore } from "@/lib/store";
 import { ForgotPasswordModal } from "@/components/auth/ForgotPassword";
 import { useSuperAdminStore } from "@/lib/superAdminStore";
+import Eviko3DLogo from "@/components/ui/Eviko3DLogo";
 
 type ShopType = "smart";
 
@@ -696,13 +697,27 @@ function LoginForm() {
         }
     }, [isAuthenticated, user, router, _hasHydrated, isAdminMode]);
 
-    const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const val = e.target.value;
-        if (!val.startsWith(PHONE_PREFIX)) {
-            setPhone(PHONE_PREFIX);
-        } else {
-            setPhone(val);
+    const formatUzPhone = (raw: string) => {
+        let digits = raw.replace(/\D/g, "");
+        if (digits.startsWith("998")) {
+            digits = digits.slice(3);
         }
+        digits = digits.slice(0, 9);
+        
+        let formatted = "+998";
+        if (digits.length > 0) formatted += " " + digits.slice(0, 2);
+        if (digits.length > 2) formatted += " " + digits.slice(2, 5);
+        if (digits.length > 5) formatted += " " + digits.slice(5, 7);
+        if (digits.length > 7) formatted += " " + digits.slice(7, 9);
+        return formatted;
+    };
+
+    const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+        setPhone(formatUzPhone(e.target.value));
+    };
+
+    const handleStaffPhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+        setStaffUsername(formatUzPhone(e.target.value));
     };
 
     const handleOfertaAccept = () => {
@@ -781,6 +796,12 @@ function LoginForm() {
             return;
         }
 
+        // Parol faqat raqamlardan iborat bo'lishi kerak
+        if (!/^\d+$/.test(password)) {
+            setError("Parol faqat raqamlardan iborat bo'lishi kerak (PIN)");
+            return;
+        }
+
         setIsLoading(true);
 
         try {
@@ -801,7 +822,11 @@ function LoginForm() {
             if (res.ok && data.success) {
                 if (data.isSuperAdmin) {
                     useSuperAdminStore.getState().login(data.user);
-                    window.location.href = "/super-admin";
+                    if (data.user?.role === "Agent") {
+                        window.location.href = "/agent-portal";
+                    } else {
+                        window.location.href = "/super-admin";
+                    }
                     return;
                 }
                 localStorage.setItem("smart-active-shop", data.tenant?.id || phoneVal);
@@ -856,12 +881,7 @@ function LoginForm() {
 
                     {/* Logo */}
                     <div className="flex items-center gap-3 relative z-10">
-                        <div className="h-12 bg-white rounded-xl shadow-xl px-4 py-2 flex items-center justify-center">
-                            <img src="/eviko-logo.svg" alt="EVIKO" className="h-full w-auto object-contain" />
-                        </div>
-                        <div>
-                            <p className="text-white/80 text-[11px] font-bold tracking-widest uppercase leading-none mt-1">Enterprise Point of Sale</p>
-                        </div>
+                        <Eviko3DLogo size="lg" variant="dark" />
                     </div>
 
                     {/* Center content */}
@@ -916,9 +936,7 @@ function LoginForm() {
 
                         {/* Mobile logo */}
                         <div className="flex justify-center mb-6 lg:hidden">
-                            <div className="bg-white rounded-xl shadow-lg px-4 py-2">
-                                <img src="/eviko-logo.svg" alt="EVIKO" className="h-8 w-auto object-contain" />
-                            </div>
+                            <Eviko3DLogo size="sm" />
                         </div>
 
                         {/* Card */}
@@ -930,7 +948,9 @@ function LoginForm() {
                             <div className="p-5">
                                 {/* Header */}
                                 <div className="mb-6 text-center">
-                                    <img src="/eviko-logo.svg" alt="EVIKO" className="h-8 w-auto mx-auto mb-4 drop-shadow-sm" />
+                                    <div className="flex justify-center mb-4">
+                                        <Eviko3DLogo size="sm" />
+                                    </div>
                                     <h1 className="text-lg font-bold text-slate-900" style={{ letterSpacing: "-0.01em" }}>
                                         Xush kelibsiz
                                     </h1>
@@ -979,22 +999,18 @@ function LoginForm() {
                                     {loginModeState === "admin" && (
                                         <div>
                                             <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">
-                                                Telefon raqam (Login)
+                                                Telefon raqam
                                             </label>
                                             <div className="relative">
                                                 <Phone size={14} className="absolute left-3 top-3 text-slate-400" />
                                                 <input
                                                     id="login-phone"
-                                                    type="text"
+                                                    type="tel"
+                                                    inputMode="numeric"
                                                     value={phone}
                                                     onChange={handlePhoneChange}
-                                                    onFocus={(e) => {
-                                                        if (!e.target.value.startsWith(PHONE_PREFIX)) {
-                                                            setPhone(PHONE_PREFIX);
-                                                        }
-                                                    }}
                                                     autoComplete="tel"
-                                                    className={`w-full pl-9 pr-4 py-2.5 rounded-xl text-sm text-slate-800 bg-slate-50 border border-slate-200 placeholder-slate-400 transition-all duration-200 outline-none hover:border-slate-300 focus:ring-2 ${focusClass}`}
+                                                    className={`w-full pl-9 pr-4 py-2.5 rounded-xl text-sm font-mono text-slate-800 bg-slate-50 border border-slate-200 placeholder-slate-400 transition-all duration-200 outline-none hover:border-slate-300 focus:ring-2 ${focusClass}`}
                                                     placeholder="+998 90 123 45 67"
                                                 />
                                             </div>
@@ -1005,17 +1021,18 @@ function LoginForm() {
                                     {loginModeState === "staff" && (
                                         <div>
                                             <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">
-                                                Xodim Logini <span className="lowercase text-[10px] normal-case">(Ism, raqam yoki @login)</span>
+                                                Xodim Telefon raqami
                                             </label>
                                             <div className="relative">
-                                                <User size={14} className="absolute left-3 top-3 text-slate-400" />
+                                                <Phone size={14} className="absolute left-3 top-3 text-slate-400" />
                                                 <input
                                                     id="staff-username"
-                                                    type="text"
+                                                    type="tel"
+                                                    inputMode="numeric"
                                                     value={staffUsername}
-                                                    onChange={(e) => setStaffUsername(e.target.value)}
-                                                    className={`w-full pl-9 pr-4 py-2.5 rounded-xl text-sm text-slate-800 bg-slate-50 border border-slate-200 placeholder-slate-400 transition-all duration-200 outline-none hover:border-slate-300 focus:ring-2 ${focusClass}`}
-                                                    placeholder="Masalan: eldorbek yoki 901234567"
+                                                    onChange={handleStaffPhoneChange}
+                                                    className={`w-full pl-9 pr-4 py-2.5 rounded-xl text-sm font-mono text-slate-800 bg-slate-50 border border-slate-200 placeholder-slate-400 transition-all duration-200 outline-none hover:border-slate-300 focus:ring-2 ${focusClass}`}
+                                                    placeholder="+998 90 123 45 67"
                                                 />
                                             </div>
                                         </div>
@@ -1023,18 +1040,24 @@ function LoginForm() {
 
                                     {/* Password */}
                                     <div>
-                                        <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">
-                                            Parol
-                                        </label>
+                                        <div className="flex items-center justify-between mb-1">
+                                            <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                                                Parol
+                                            </label>
+                                            <span className="text-[10px] text-blue-600 font-bold bg-blue-50 px-2 py-0.5 rounded">Faqat raqam (PIN)</span>
+                                        </div>
                                         <div className="relative">
                                             <input
                                                 id="login-password"
                                                 type={showPassword ? "text" : "password"}
+                                                inputMode="numeric"
+                                                pattern="[0-9]*"
+                                                maxLength={12}
                                                 value={password}
-                                                onChange={(e) => setPassword(e.target.value)}
+                                                onChange={(e) => setPassword(e.target.value.replace(/\D/g, ""))}
                                                 autoComplete="current-password"
-                                                className={`w-full px-3 py-2.5 pr-10 rounded-xl text-sm text-slate-800 bg-slate-50 border border-slate-200 placeholder-slate-400 transition-all duration-200 outline-none hover:border-slate-300 focus:ring-2 ${focusClass}`}
-                                                placeholder="••••••••"
+                                                className={`w-full px-3 py-2.5 pr-10 rounded-xl text-sm font-mono tracking-widest text-slate-800 bg-slate-50 border border-slate-200 placeholder-slate-400 transition-all duration-200 outline-none hover:border-slate-300 focus:ring-2 ${focusClass}`}
+                                                placeholder="••••••"
                                             />
                                             <button
                                                 type="button"

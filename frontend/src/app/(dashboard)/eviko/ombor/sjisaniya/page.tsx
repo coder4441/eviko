@@ -3,11 +3,11 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import {
     Plus, Search, FileSpreadsheet, X, Check, Trash2,
-    RotateCw, AlertCircle, ChevronDown
+    RotateCw, AlertCircle, ChevronDown, ChevronUp, TrendingDown, Printer, Layers, Package
 } from "lucide-react";
 import { useFrontendStore } from "@/lib/frontend/store";
 import { useLang } from "@/lib/LangContext";
-
+import * as XLSX from "xlsx";
 
 interface Product {
     id: string;
@@ -18,10 +18,43 @@ interface Product {
     productType: "xomashyo" | "polfabrikat" | "mahsulot";
 }
 
+interface FormRowItem {
+    productId: string;
+    productName: string;
+    productType: string;
+    quantity: string;
+    unit: string;
+    currentStock: number;
+    costPrice: number;
+    search: string;
+    isOpen: boolean;
+}
+
+const emptyRow = (): FormRowItem => ({
+    productId: "",
+    productName: "",
+    productType: "xomashyo",
+    quantity: "",
+    unit: "kg",
+    currentStock: 0,
+    costPrice: 0,
+    search: "",
+    isOpen: false,
+});
+
+const WAREHOUSES = ["Asosiy Ombor", "Oshxona Ombori", "Bar Ombori", "Filial Ombori"];
+
+const REASONS = [
+    "Buzilgan / Muddat o'tgan",
+    "Siniq / Shikastlangan",
+    "Texnologik yo'qotish (Brak)",
+    "Tabiiy kamayish (Qurish / Oqish)",
+    "Boshqa sabab"
+];
+
 export default function OmborSjisaniyaPage() {
     const { t } = useLang();
     const { user } = useFrontendStore();
-    const canCreate = user?.role === "ADMIN" || user?.permissions?.includes("sjisaniya");
 
     // ── Mahsulotlar ro'yxati — API dan fresh data ────────────────────────────
     const [allProducts, setAllProducts] = useState<Product[]>([]);
@@ -69,23 +102,16 @@ export default function OmborSjisaniyaPage() {
     const [items, setItems] = useState<any[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [searchQuery, setSearchQuery] = useState("");
-
-    const [isModalOpen, setIsModalOpen] = useState(false);
-    const [formData, setFormData] = useState({
-        productId: "", productName: "", quantity: "", unit: "kg",
-        reason: "Buzilgan / Muddat o'tgan", approvedBy: "",
-        costPrice: 0,
-    });
-    const [prodSearch, setProdSearch] = useState("");
-    const [isComboOpen, setIsComboOpen] = useState(false);
-    const [isSaving, setIsSaving] = useState(false);
-    const comboRef = useRef<HTMLDivElement>(null);
+    const [expandedDocId, setExpandedDocId] = useState<string | null>(null);
 
     const fetchItems = async () => {
         setIsLoading(true);
         try {
             const res = await fetch("/api/eviko/ombor/sjisaniya");
-            if (res.ok) setItems(await res.json());
+            if (res.ok) {
+                const data = await res.json();
+                setItems(Array.isArray(data) ? data : []);
+            }
         } catch (e) { console.error(e); }
         finally { setIsLoading(false); }
     };
@@ -97,341 +123,735 @@ export default function OmborSjisaniyaPage() {
             const res = await fetch("/api/eviko/staff");
             if (res.ok) {
                 const data = await res.json();
-                setStaffList(data.staff || (Array.isArray(data) ? data : []));
+                const list = data.staff || (Array.isArray(data) ? data : []);
+                setStaffList(list);
             }
         } catch (e) { console.error(e); }
     };
 
     useEffect(() => { fetchItems(); loadProducts(); fetchStaff(); }, [loadProducts]);
 
-    useEffect(() => {
-        const handler = (e: MouseEvent) => {
-            if (comboRef.current && !comboRef.current.contains(e.target as Node)) setIsComboOpen(false);
-        };
-        document.addEventListener("mousedown", handler);
-        return () => document.removeEventListener("mousedown", handler);
-    }, []);
+    // Modal State
+    const [isModalOpen, setIsModalOpen] = useState(false);
+    const [formHeader, setFormHeader] = useState({
+        reason: "Buzilgan / Muddat o'tgan",
+        fromWarehouse: "Asosiy Ombor",
+        approvedBy: "Menejer",
+        notes: "",
+    });
+    const [formRows, setFormRows] = useState<FormRowItem[]>([emptyRow()]);
+    const [isSaving, setIsSaving] = useState(false);
 
-    const filteredProds = allProducts.filter(p =>
-        !prodSearch || p.name.toLowerCase().includes(prodSearch.toLowerCase())
-    );
+    const openModal = () => {
+        setIsModalOpen(true);
+        setFormRows([emptyRow()]);
+        loadProducts();
+    };
 
-    const selectedProd = allProducts.find(p => p.id === formData.productId);
-    const maxQty = selectedProd?.stock ?? 0;
-    const isOverQty = Number(formData.quantity) > maxQty;
-    const totalLoss = Number(formData.quantity) * formData.costPrice;
+    const updateRow = (index: number, patch: Partial<FormRowItem>) => {
+        setFormRows(prev => prev.map((r, i) => i === index ? { ...r, ...patch } : r));
+    };
 
-    const REASONS = [
-        "Buzilgan / Muddat o'tgan",
-        "Siniq / Shikastlangan",
-        "Yo'qolgan (O'g'rilik)",
-        "Xodimlar ovqati uchun",
-        "Xato kirim qilingan",
-        "Namlanib ketgan",
-        "Boshqa sabab",
-    ];
+    const addRow = () => {
+        setFormRows(prev => [...prev, emptyRow()]);
+    };
 
-    const selectProduct = (prod: typeof allProducts[0]) => {
-        setFormData(f => ({
-            ...f,
+    const removeRow = (index: number) => {
+        if (formRows.length === 1) return;
+        setFormRows(prev => prev.filter((_, i) => i !== index));
+    };
+
+    const selectProductForRow = (index: number, prod: Product) => {
+        updateRow(index, {
             productId: prod.id,
             productName: prod.name,
+            productType: prod.productType,
             unit: prod.unit,
+            currentStock: prod.stock,
             costPrice: prod.price,
-        }));
-        setProdSearch(prod.name);
-        setIsComboOpen(false);
+            search: prod.name,
+            isOpen: false
+        });
     };
 
     const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!formData.productId) return alert("Mahsulotni tanlang.");
-        if (Number(formData.quantity) <= 0) return alert("Miqdorni kiriting.");
-        if (isOverQty) return alert(`Ombordan faqat ${maxQty} ${formData.unit} mavjud.`);
-        if (!formData.approvedBy.trim()) return alert("Tasdiqlovchi xodimni kiriting.");
+        const validRows = formRows.filter(r => r.productId && Number(r.quantity) > 0);
+        if (!validRows.length) return alert("Kamida bitta mahsulot va uning miqdorini kiriting.");
+
+        // Qoldiqdan ko'p kiritilmaganligini tekshirish
+        for (const r of validRows) {
+            if (r.currentStock > 0 && Number(r.quantity) > r.currentStock) {
+                return alert(`"${r.productName}" uchun tanlangan omborda faqat ${r.currentStock} ${r.unit} mavjud!`);
+            }
+        }
 
         setIsSaving(true);
         try {
-            const qty = Number(formData.quantity);
-            const payload = {
-                date: new Date(),
-                productId: formData.productId,
-                productName: formData.productName,
-                productType: selectedProd?.productType || "xomashyo",
-                quantity: qty,
-                unit: formData.unit,
-                reason: formData.reason,
-                approvedBy: formData.approvedBy,
-                costPrice: formData.costPrice,
-                totalLoss: totalLoss,
-            };
             const res = await fetch("/api/eviko/ombor/sjisaniya", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(payload),
+                body: JSON.stringify({
+                    ...formHeader,
+                    date: new Date(),
+                    items: validRows.map(r => ({
+                        productId: r.productId,
+                        productName: r.productName,
+                        productType: r.productType,
+                        quantity: Number(r.quantity),
+                        unit: r.unit
+                    }))
+                })
             });
+
             if (res.ok) {
                 setIsModalOpen(false);
-                setFormData({ productId: "", productName: "", quantity: "", unit: "kg", reason: "Buzilgan / Muddat o'tgan", approvedBy: "", costPrice: 0 });
-                setProdSearch("");
-                // DB dan fresh ma'lumot yuklash
+                setFormRows([emptyRow()]);
                 await Promise.all([fetchItems(), loadProducts()]);
             } else {
                 const err = await res.json().catch(() => ({}));
-                alert(err.error || "Serverda xatolik yuz berdi");
+                alert(err.error || "Xatolik yuz berdi");
             }
-        } catch (err) { console.error(err); }
-        finally { setIsSaving(false); }
+        } catch (error) {
+            console.error(error);
+        } finally {
+            setIsSaving(false);
+        }
     };
 
-    const filtered = items.filter(t =>
-        t.productName?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        t.reason?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        t.approvedBy?.toLowerCase().includes(searchQuery.toLowerCase())
-    );
+    const handleDelete = async (docId: string, docTitle: string) => {
+        if (!confirm(`Haqiqatan ham "${docTitle}" hisobdan chiqarish hujjatini bekor qilib, tovarlarni ombor zaxirasiga qaytarmoqchimisiz?`)) return;
+        try {
+            const res = await fetch("/api/eviko/ombor/sjisaniya", {
+                method: "DELETE",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ documentId: docId })
+            });
+            if (res.ok) {
+                await Promise.all([fetchItems(), loadProducts()]);
+            } else {
+                const err = await res.json().catch(() => ({}));
+                alert(err.error || "O'chirishda xatolik");
+            }
+        } catch (e) {
+            console.error(e);
+        }
+    };
 
-    const totalLossAll = items.reduce((s, i) => s + (i.totalLoss || 0), 0);
-    const thisMonthLoss = items
-        .filter(i => {
-            const d = new Date(i.createdAt);
-            const now = new Date();
-            return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
-        })
-        .reduce((s, i) => s + (i.totalLoss || 0), 0);
+    const handlePrintNakladnoy = (doc: any) => {
+        const items = Array.isArray(doc.items) && doc.items.length > 0 ? doc.items : [doc];
+        const dateStr = new Date(doc.date || doc.createdAt).toLocaleString("uz-UZ");
+        const docNo = doc.documentId ? doc.documentId.slice(-8).toUpperCase() : doc.id.slice(-8).toUpperCase();
+
+        const rows = items.map((item: any, i: number) => `
+            <tr>
+                <td style="text-align:center;">${i + 1}</td>
+                <td><b>${item.productName}</b></td>
+                <td style="text-align:center;"><span style="text-transform:uppercase;font-size:11px;background:#f3f4f6;padding:2px 6px;border-radius:4px;">${item.itemType || "xomashyo"}</span></td>
+                <td style="text-align:center;">${item.unit}</td>
+                <td style="text-align:right;"><b>${Number(item.quantity).toLocaleString()}</b></td>
+                <td style="text-align:right;">${item.totalLoss && item.quantity ? Math.round(item.totalLoss / item.quantity).toLocaleString() : "—"} so'm</td>
+                <td style="text-align:right;color:#dc2626;"><b>${Number(item.totalLoss || 0).toLocaleString()} so'm</b></td>
+            </tr>`).join("");
+
+        const totalLossSum = items.reduce((s: number, it: any) => s + Number(it.totalLoss || 0), 0);
+        const totalQty = items.reduce((s: number, it: any) => s + Number(it.quantity || 0), 0);
+
+        const win = window.open("", "_blank", "width=860,height=680");
+        if (!win) return alert("Pop-up oynalarga ruxsat bering");
+        win.document.write(`
+            <!DOCTYPE html>
+            <html>
+            <head>
+                <title>Chiqitga Chiqarish Dalolatnomasi № ${docNo}</title>
+                <style>
+                    body { font-family: 'Segoe UI', Arial, sans-serif; padding: 28px; color: #1e293b; line-height: 1.4; }
+                    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 16px; }
+                    .logo { font-size: 22px; font-weight: 900; letter-spacing: -0.5px; color: #0f172a; }
+                    .title { font-size: 18px; font-weight: 800; text-align: center; text-transform: uppercase; margin: 16px 0; color: #991b1b; }
+                    .meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 24px; font-size: 13px; margin-bottom: 20px; background: #fef2f2; padding: 12px 16px; border-radius: 8px; border: 1px solid #fee2e2; }
+                    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+                    th, td { border: 1px solid #cbd5e1; padding: 8px 10px; }
+                    th { background: #f1f5f9; font-weight: 700; text-transform: uppercase; font-size: 11px; color: #475569; }
+                    .signatures { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; margin-top: 50px; font-size: 12px; }
+                    .sign-line { border-top: 1px solid #334155; margin-top: 36px; padding-top: 6px; text-align: center; font-weight: 600; color: #475569; }
+                    @media print { body { padding: 0; } }
+                </style>
+            </head>
+            <body>
+                <div class="header">
+                    <div>
+                        <div class="logo">EVIKO SMART POS</div>
+                        <div style="font-size:12px;color:#64748b;">Avtomatlashtirilgan Ombor Tizimi</div>
+                    </div>
+                    <div style="text-align:right;font-size:12px;color:#64748b;">
+                        <div>Chop etilgan sana: ${new Date().toLocaleString("uz-UZ")}</div>
+                    </div>
+                </div>
+
+                <div class="title">YAROQSIZLIK VA HISOBDAN CHIQARISH (SPISANIYE) DALOLATNOMASI № ${docNo}</div>
+
+                <div class="meta-grid">
+                    <div><b>Hujjat sanasi:</b> ${dateStr}</div>
+                    <div><b>Ombor:</b> ${doc.fromWarehouse || "Asosiy Ombor"}</div>
+                    <div><b>Chiqitga chiqarish sababi:</b> ${doc.reason}</div>
+                    <div><b>Tasdiqladi (Mas'ul):</b> ${doc.approvedBy || "—"}</div>
+                    ${doc.notes ? `<div style="grid-column: span 2;"><b>Izoh:</b> ${doc.notes}</div>` : ""}
+                </div>
+
+                <table>
+                    <thead>
+                        <tr>
+                            <th style="width:36px;">№</th>
+                            <th>Mahsulot / Xomashyo nomi</th>
+                            <th style="width:90px;text-align:center;">Turi</th>
+                            <th style="width:60px;text-align:center;">Birlik</th>
+                            <th style="width:80px;text-align:right;">Miqdori</th>
+                            <th style="width:110px;text-align:right;">Tannarx</th>
+                            <th style="width:120px;text-align:right;">Keltirilgan Zarar</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${rows}
+                    </tbody>
+                    <tfoot>
+                        <tr style="background:#fef2f2;font-weight:bold;">
+                            <td colspan="4" style="text-align:right;">JAMI ZARAR:</td>
+                            <td style="text-align:right;">${totalQty.toLocaleString()}</td>
+                            <td></td>
+                            <td style="text-align:right;color:#dc2626;">${totalLossSum.toLocaleString()} so'm</td>
+                        </tr>
+                    </tfoot>
+                </table>
+
+                <div class="signatures">
+                    <div>
+                        <div>Komissiya raisi:</div>
+                        <div class="sign-line">Imzo / F.I.SH</div>
+                    </div>
+                    <div>
+                        <div>Komissiya a'zosi:</div>
+                        <div class="sign-line">Imzo / F.I.SH</div>
+                    </div>
+                    <div>
+                        <div>Moddiy javobgar shaxs:</div>
+                        <div class="sign-line">Imzo / F.I.SH</div>
+                    </div>
+                </div>
+
+                <script>
+                    window.onload = () => { window.print(); };
+                </script>
+            </body>
+            </html>
+        `);
+        win.document.close();
+    };
+
+    const exportToExcel = () => {
+        try {
+            const dataToExport: any[] = [];
+            filtered.forEach((doc, docIdx) => {
+                const items = Array.isArray(doc.items) && doc.items.length > 0 ? doc.items : [doc];
+                items.forEach((item: any, itIdx: number) => {
+                    dataToExport.push({
+                        "№": `${docIdx + 1}.${itIdx + 1}`,
+                        "Hujjat №": doc.documentId ? doc.documentId.slice(-8).toUpperCase() : doc.id.slice(-8).toUpperCase(),
+                        "Sana": new Date(doc.date || doc.createdAt).toLocaleString("ru-RU"),
+                        "Ombor": doc.fromWarehouse,
+                        "Mahsulot Nomi": item.productName,
+                        "Turi": item.itemType || "xomashyo",
+                        "Miqdori": item.quantity,
+                        "Birligi": item.unit,
+                        "Sabab": doc.reason,
+                        "Zarar (UZS)": item.totalLoss || 0,
+                        "Tasdiqladi": doc.approvedBy
+                    });
+                });
+            });
+            const ws = XLSX.utils.json_to_sheet(dataToExport);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "Sjisaniya");
+            XLSX.writeFile(wb, `Chiqitga_Chiqarish_Dalolatnomalari_${new Date().toISOString().slice(0, 10)}.xlsx`);
+        } catch (e) {
+            console.error("Excel eksport xatosi:", e);
+        }
+    };
+
+    const filtered = useMemo(() => {
+        return items.filter(it => {
+            const matchHeader =
+                it.documentId?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+                it.reason?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+                it.fromWarehouse?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+                it.approvedBy?.toLowerCase().includes(searchQuery.toLowerCase());
+
+            const matchItems = Array.isArray(it.items) && it.items.some((sub: any) =>
+                sub.productName?.toLowerCase().includes(searchQuery.toLowerCase())
+            );
+
+            return matchHeader || matchItems;
+        });
+    }, [items, searchQuery]);
+
+    const totalLossSum = useMemo(() => {
+        return items.reduce((sum, it) => sum + (Number(it.totalLoss) || 0), 0);
+    }, [items]);
+
+    const totalItemsCount = useMemo(() => {
+        return items.reduce((sum, it) => sum + (Array.isArray(it.items) ? it.items.length : 1), 0);
+    }, [items]);
 
     return (
-        <div className="animate-fade-in bg-slate-50 min-h-full flex flex-col">
+        <div className="animate-fade-in relative bg-slate-50 min-h-full flex flex-col">
             {/* Header */}
             <div className="bg-white border-b border-slate-200 px-6 py-5">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                     <div>
-                        <h1 className="text-2xl font-extrabold text-slate-800 tracking-tight">{t('nav.ombor_sjisaniya')}</h1>
-                        <p className="text-sm text-slate-500 mt-1">Buzilgan, yo&apos;qolgan yoki yaroqsiz mahsulotlarni tizimdan o&apos;chirish</p>
+                        <div className="flex items-center gap-3">
+                            <h1 className="text-2xl font-black text-slate-800 tracking-tight">Sjisaniya (Chiqitga Chiqarish)</h1>
+                            <span className="px-3 py-1 bg-rose-50 text-rose-700 text-xs font-bold rounded-lg border border-rose-200">
+                                3-Bosqich: Guruhli Dalolatnoma & Pechat
+                            </span>
+                        </div>
+                        <p className="text-sm text-slate-500 mt-1">Yaroqsiz, buzilgan yoki muddati o'tgan mahsulotlarni hisobdan chiqarish dalolatnomalari</p>
                     </div>
-                    <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto mt-2 sm:mt-0">
-                        <button className="flex items-center gap-2 px-4 py-2.5 bg-white border-2 border-emerald-500 text-emerald-600 rounded-xl text-sm font-bold hover:bg-emerald-50 transition-all shadow-sm">
-                            <FileSpreadsheet size={18} /> Excel
+
+                    <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+                        <button
+                            onClick={exportToExcel}
+                            className="flex items-center gap-2 px-4 py-2.5 bg-white border-2 border-emerald-500 text-emerald-600 rounded-xl text-sm font-bold hover:bg-emerald-50 transition-all shadow-sm"
+                        >
+                            <FileSpreadsheet size={18} /> Excel Eksport
                         </button>
-                        {canCreate && (
-                            <button onClick={() => { setIsModalOpen(true); loadProducts(); }}
-                                className="flex items-center gap-2 px-5 py-2.5 bg-red-600 text-white rounded-xl text-sm font-bold hover:bg-red-700 transition-all shadow-lg shadow-red-500/30 hover:-translate-y-0.5">
-                                <Plus size={18} strokeWidth={2.5} /> {t('common.add')} {t('nav.ombor_sjisaniya')}
-                            </button>
-                        )}
+                        <button
+                            onClick={openModal}
+                            className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-rose-500 to-red-600 text-white rounded-xl text-sm font-bold shadow-lg shadow-rose-500/30 hover:-translate-y-0.5 transition-all"
+                        >
+                            <Plus size={18} strokeWidth={2.5} /> Yangi Chiqit Dalolatnomasi
+                        </button>
                     </div>
                 </div>
             </div>
 
-            {/* Stats */}
-            <div className="px-6 py-5 grid sm:grid-cols-3 gap-4 border-b border-slate-200 bg-white/60">
-                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+            {/* Metrics */}
+            <div className="px-6 py-4 grid sm:grid-cols-3 gap-4 border-b border-slate-200 bg-white/50">
+                <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex items-center justify-between">
                     <div>
-                        <p className="text-xs text-slate-500 font-medium mb-0.5">{t('common.total')} hujjatlar</p>
-                        <p className="text-xl font-black text-slate-800">{items.length} <span className="text-sm font-semibold text-slate-400">ta</span></p>
+                        <p className="text-xs text-slate-500 font-medium mb-1">Jami Dalolatnomalar</p>
+                        <h3 className="text-xl font-black text-slate-800">
+                            {isLoading ? "..." : items.length} <span className="text-sm font-semibold text-slate-400">hujjat ({totalItemsCount} ta tovar)</span>
+                        </h3>
                     </div>
-                    <div className="w-11 h-11 bg-red-50 text-red-500 rounded-xl flex items-center justify-center"><Trash2 size={22} /></div>
+                    <div className="w-11 h-11 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center font-bold">
+                        <AlertCircle size={22} />
+                    </div>
                 </div>
-                <div className="bg-white p-4 rounded-2xl border border-red-100 shadow-sm flex items-center justify-between">
+
+                <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex items-center justify-between">
                     <div>
-                        <p className="text-xs text-slate-500 font-medium mb-0.5">Bu oylik zarar</p>
-                        <p className="text-xl font-black text-red-600">{thisMonthLoss.toLocaleString()} <span className="text-sm font-semibold text-red-300">UZS</span></p>
+                        <p className="text-xs text-slate-500 font-medium mb-1">Umumiy Keltirilgan Zarar</p>
+                        <h3 className="text-xl font-black text-rose-600">
+                            {isLoading ? "..." : Math.round(totalLossSum).toLocaleString()} <span className="text-sm font-semibold text-slate-400">UZS</span>
+                        </h3>
                     </div>
-                    <div className="w-11 h-11 bg-red-50 text-red-400 rounded-xl flex items-center justify-center"><AlertCircle size={22} /></div>
+                    <div className="w-11 h-11 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
+                        <TrendingDown size={22} />
+                    </div>
                 </div>
-                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+
+                <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex items-center justify-between">
                     <div>
-                        <p className="text-xs text-slate-500 font-medium mb-0.5">Jami zarar (barchasi)</p>
-                        <p className="text-xl font-black text-slate-700">{totalLossAll.toLocaleString()} <span className="text-sm font-semibold text-slate-400">UZS</span></p>
+                        <p className="text-xs text-slate-500 font-medium mb-1">Eng Ko'p Chiqit Ombori</p>
+                        <h3 className="text-base font-bold text-slate-800">Asosiy Ombor</h3>
                     </div>
-                    <div className="w-11 h-11 bg-slate-50 text-slate-400 rounded-xl flex items-center justify-center"><AlertCircle size={22} /></div>
+                    <div className="w-11 h-11 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
+                        <Layers size={22} />
+                    </div>
                 </div>
             </div>
 
-            {/* Table */}
+            {/* Table Area */}
             <div className="flex-1 p-6">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-4 bg-white p-2 rounded-xl border border-slate-200 shadow-sm gap-4">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between mb-4 bg-white p-2 rounded-xl border border-slate-200 shadow-sm gap-4">
                     <div className="w-full sm:flex-1 sm:max-w-md relative">
                         <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={17} />
-                        <input type="text" placeholder={t('common.search') + "..."}
-                            value={searchQuery} onChange={e => setSearchQuery(e.target.value)}
-                            className="w-full pl-10 pr-4 py-2.5 bg-slate-50 rounded-lg text-sm font-medium outline-none text-slate-700 focus:ring-2 focus:ring-red-100" />
+                        <input
+                            type="text"
+                            placeholder="Qidiruv (hujjat raqami, mahsulot, sabab, ombor yoki tasdiqlovchi)..."
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-medium outline-none focus:ring-2 focus:ring-rose-200 text-slate-700 transition-all"
+                        />
                     </div>
-                    <button onClick={fetchItems} className="p-2.5 border border-slate-200 rounded-xl hover:bg-slate-50 text-slate-500">
-                        <RotateCw size={17} className={isLoading ? "animate-spin" : ""} />
+                    <button onClick={fetchItems} className="p-2.5 border border-slate-200 rounded-xl hover:bg-slate-50 text-slate-500 shadow-sm">
+                        <RotateCw size={17} className={isLoading ? "animate-spin text-rose-500" : ""} />
                     </button>
-                    <div className="px-4 py-2 bg-red-50 text-red-700 rounded-lg text-sm font-bold border border-red-100">{filtered.length} ta</div>
                 </div>
 
-                <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
                     <div className="overflow-x-auto">
                         <table className="w-full text-sm text-left">
-                            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
+                            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold sticky top-0">
                                 <tr>
-                                    <th className="px-5 py-4">{t('common.date')}</th>
-                                    <th className="px-5 py-4">{t('inventory.totalProducts')}</th>
+                                    <th className="px-5 py-4 w-12 text-center">#</th>
+                                    <th className="px-5 py-4">Hujjat № & Sana</th>
+                                    <th className="px-5 py-4">Ombor</th>
                                     <th className="px-5 py-4">Sabab</th>
-                                    <th className="px-5 py-4">{t('inventory.unit') || 'Miqdori'}</th>
-                                    <th className="px-5 py-4">Tannarx</th>
-                                    <th className="px-5 py-4">Zarar summasi</th>
-                                    <th className="px-5 py-4">Tasdiqlagan</th>
+                                    <th className="px-5 py-4">Tovarlar Soni</th>
+                                    <th className="px-5 py-4 text-right">Keltirilgan Zarar</th>
+                                    <th className="px-5 py-4">Tasdiqladi</th>
+                                    <th className="px-5 py-4 text-center">Amallar</th>
                                 </tr>
                             </thead>
-                            <tbody className="divide-y divide-slate-100 text-slate-700 bg-white">
+                            <tbody className="divide-y divide-slate-100 text-slate-700">
                                 {isLoading ? (
-                                    <tr><td colSpan={7} className="py-16 text-center"><RotateCw className="animate-spin mx-auto text-red-400" size={28} /></td></tr>
-                                ) : filtered.length === 0 ? (
-                                    <tr><td colSpan={7} className="py-16 text-center text-slate-400 text-sm">{t('common.noData')}</td></tr>
-                                ) : filtered.map(item => (
-                                    <tr key={item.id} className="hover:bg-red-50/30 transition-colors">
-                                        <td className="px-5 py-3.5 text-xs text-slate-400 whitespace-nowrap">
-                                            {new Date(item.createdAt).toLocaleString("uz-UZ", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}
+                                    <tr>
+                                        <td colSpan={8} className="py-16 text-center">
+                                            <div className="flex flex-col items-center gap-3 text-slate-400">
+                                                <div className="w-8 h-8 border-4 border-rose-200 border-t-rose-500 rounded-full animate-spin" />
+                                                <span className="text-sm font-medium">Yuklanmoqda...</span>
+                                            </div>
                                         </td>
-                                        <td className="px-5 py-3.5 font-semibold text-slate-800 whitespace-nowrap">{item.productName}</td>
-                                        <td className="px-5 py-3.5">
-                                            <span className="px-2.5 py-1 bg-amber-100 text-amber-700 rounded-lg text-xs font-semibold">{item.reason}</span>
-                                        </td>
-                                        <td className="px-5 py-3.5 font-bold text-red-600 whitespace-nowrap">
-                                            -{Number(item.quantity).toLocaleString()} <span className="text-xs font-normal text-slate-400">{item.unit}</span>
-                                        </td>
-                                        <td className="px-5 py-3.5 text-slate-500 whitespace-nowrap">
-                                            {Number(item.costPrice || 0).toLocaleString()} <span className="text-xs">UZS/{item.unit}</span>
-                                        </td>
-                                        <td className="px-5 py-3.5 font-black text-red-700 whitespace-nowrap">
-                                            {Number(item.totalLoss || 0).toLocaleString()} <span className="text-xs font-normal text-slate-400">UZS</span>
-                                        </td>
-                                        <td className="px-5 py-3.5 text-slate-500">{item.approvedBy || "—"}</td>
                                     </tr>
-                                ))}
+                                ) : filtered.length === 0 ? (
+                                    <tr>
+                                        <td colSpan={8} className="py-16 text-center text-slate-400">
+                                            Chiqitga chiqarish dalolatnomalari topilmadi.
+                                        </td>
+                                    </tr>
+                                ) : (
+                                    filtered.map((doc, idx) => {
+                                        const docId = doc.documentId || doc.id;
+                                        const isExpanded = expandedDocId === docId;
+                                        const subItems = Array.isArray(doc.items) && doc.items.length > 0 ? doc.items : [doc];
+                                        const docNo = doc.documentId ? doc.documentId.slice(-8).toUpperCase() : doc.id.slice(-8).toUpperCase();
+
+                                        return (
+                                            <>
+                                                <tr key={docId} className="hover:bg-rose-50/20 transition-colors group">
+                                                    <td className="px-5 py-4 text-center">
+                                                        <button
+                                                            onClick={() => setExpandedDocId(isExpanded ? null : docId)}
+                                                            className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-all"
+                                                        >
+                                                            {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                                                        </button>
+                                                    </td>
+                                                    <td className="px-5 py-4">
+                                                        <div className="flex items-center gap-2">
+                                                            <span className="font-mono font-bold text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                                                                #{docNo}
+                                                            </span>
+                                                        </div>
+                                                        <div className="text-xs text-slate-400 mt-1">
+                                                            {new Date(doc.date || doc.createdAt).toLocaleString("ru-RU", { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                                                        </div>
+                                                    </td>
+                                                    <td className="px-5 py-4">
+                                                        <span className="px-2.5 py-1 bg-slate-100 text-slate-700 rounded-lg text-xs font-semibold">
+                                                            {doc.fromWarehouse || "Asosiy Ombor"}
+                                                        </span>
+                                                    </td>
+                                                    <td className="px-5 py-4 text-xs font-semibold text-rose-700">
+                                                        {doc.reason}
+                                                    </td>
+                                                    <td className="px-5 py-4">
+                                                        <button
+                                                            onClick={() => setExpandedDocId(isExpanded ? null : docId)}
+                                                            className="flex items-center gap-1.5 px-2.5 py-1 bg-rose-50 text-rose-700 hover:bg-rose-100 rounded-lg text-xs font-bold transition-all"
+                                                        >
+                                                            <Package size={13} /> {subItems.length} ta tovar
+                                                            {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                                                        </button>
+                                                    </td>
+                                                    <td className="px-5 py-4 text-right font-black text-rose-600">
+                                                        {Math.round(doc.totalLoss || 0).toLocaleString()} <span className="text-xs font-semibold text-slate-400">UZS</span>
+                                                    </td>
+                                                    <td className="px-5 py-4 text-xs font-medium text-slate-600">
+                                                        {doc.approvedBy || "—"}
+                                                    </td>
+                                                    <td className="px-5 py-4 text-center">
+                                                        <div className="flex items-center justify-center gap-1.5">
+                                                            <button
+                                                                onClick={() => handlePrintNakladnoy(doc)}
+                                                                className="flex items-center gap-1 px-2.5 py-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 rounded-lg text-xs font-bold transition-all shadow-sm"
+                                                                title="Dalolatnomani chop etish"
+                                                            >
+                                                                <Printer size={14} /> Chop etish
+                                                            </button>
+                                                            <button
+                                                                onClick={() => handleDelete(docId, `#${docNo}`)}
+                                                                className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-all"
+                                                                title="Hujjatni bekor qilish va tovarlarni zaxiraga qaytarish"
+                                                            >
+                                                                <Trash2 size={16} />
+                                                            </button>
+                                                        </div>
+                                                    </td>
+                                                </tr>
+
+                                                {/* Expanded Details Drawer */}
+                                                {isExpanded && (
+                                                    <tr className="bg-slate-50/80 border-b border-rose-100">
+                                                        <td colSpan={8} className="px-8 py-4">
+                                                            <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-inner">
+                                                                <div className="flex items-center justify-between mb-3 border-b border-slate-100 pb-2">
+                                                                    <div className="text-xs font-black text-slate-700 uppercase tracking-wider flex items-center gap-2">
+                                                                        <Layers size={14} className="text-rose-500" />
+                                                                        Chiqitga chiqarilgan tovarlar ro'yxati ({subItems.length} ta)
+                                                                    </div>
+                                                                </div>
+                                                                <table className="w-full text-xs">
+                                                                    <thead>
+                                                                        <tr className="text-slate-400 border-b border-slate-100">
+                                                                            <th className="py-2 text-left">№</th>
+                                                                            <th className="py-2 text-left">Mahsulot nomi</th>
+                                                                            <th className="py-2 text-center">Turi</th>
+                                                                            <th className="py-2 text-right">Miqdori</th>
+                                                                            <th className="py-2 text-right">Tannarx</th>
+                                                                            <th className="py-2 text-right">Zarar Summasi</th>
+                                                                        </tr>
+                                                                    </thead>
+                                                                    <tbody className="divide-y divide-slate-50 text-slate-700">
+                                                                        {subItems.map((it: any, itemIdx: number) => (
+                                                                            <tr key={it.id || itemIdx} className="hover:bg-slate-50">
+                                                                                <td className="py-2.5 text-slate-400 font-mono">{itemIdx + 1}</td>
+                                                                                <td className="py-2.5 font-bold text-slate-800">{it.productName}</td>
+                                                                                <td className="py-2.5 text-center">
+                                                                                    <span className="px-2 py-0.5 bg-slate-100 text-slate-600 rounded text-[10px] font-bold uppercase">
+                                                                                        {it.itemType || "xomashyo"}
+                                                                                    </span>
+                                                                                </td>
+                                                                                <td className="py-2.5 text-right font-black text-rose-600">
+                                                                                    {Number(it.quantity).toFixed(2)} <span className="font-normal text-slate-500">{it.unit}</span>
+                                                                                </td>
+                                                                                <td className="py-2.5 text-right text-slate-600">
+                                                                                    {it.totalLoss && it.quantity ? Math.round(it.totalLoss / it.quantity).toLocaleString() : "—"} so'm
+                                                                                </td>
+                                                                                <td className="py-2.5 text-right font-bold text-rose-700">
+                                                                                    {Number(it.totalLoss || 0).toLocaleString()} so'm
+                                                                                </td>
+                                                                            </tr>
+                                                                        ))}
+                                                                    </tbody>
+                                                                </table>
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                )}
+                                            </>
+                                        );
+                                    })
+                                )}
                             </tbody>
                         </table>
                     </div>
                 </div>
             </div>
 
-            {/* Modal */}
+            {/* ── MULTI-ITEM SPISANIYE MODAL ──────────────────────────────────── */}
             {isModalOpen && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-xl overflow-hidden">
-                        <div className="flex items-center justify-between px-6 py-4 border-b border-red-100 bg-red-50">
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+                    <div className="bg-white rounded-3xl shadow-2xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
+                        {/* Modal Header */}
+                        <div className="p-6 border-b border-rose-100 bg-rose-50/60 flex items-center justify-between">
                             <div className="flex items-center gap-3">
-                                <div className="w-10 h-10 rounded-xl bg-red-100 flex items-center justify-center text-red-600">
-                                    <Trash2 size={20} />
+                                <div className="w-12 h-12 rounded-2xl bg-rose-500 text-white flex items-center justify-center shadow-lg shadow-rose-500/30">
+                                    <AlertCircle size={24} />
                                 </div>
                                 <div>
-                                    <h2 className="text-lg font-bold text-red-900">{t('common.add')} {t('nav.ombor_sjisaniya')}</h2>
-                                    <p className="text-xs text-red-600">Tasdiqlanganda stock avtomatik kamayadi</p>
+                                    <h2 className="text-xl font-black text-slate-900">Yangi Chiqitga Chiqarish Dalolatnomasi</h2>
+                                    <p className="text-xs text-slate-500 font-medium">Buzilgan yoki muddat o'tgan tovarlarni hisobdan chiqarish</p>
                                 </div>
                             </div>
-                            <button onClick={() => setIsModalOpen(false)} className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-100 rounded-xl transition-all">
+                            <button onClick={() => setIsModalOpen(false)} className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all">
                                 <X size={20} />
                             </button>
                         </div>
 
-                        <form onSubmit={handleSave} className="p-6 space-y-5">
-                            {/* Product combobox */}
-                            <div className="space-y-1.5">
-                                <label className="text-xs font-bold text-slate-600 uppercase tracking-wider">{t('inventory.totalProducts')} <span className="text-red-500">*</span></label>
-                                <div ref={comboRef} className="relative">
-                                    <div className="flex items-center border border-slate-200 rounded-xl overflow-hidden focus-within:border-red-500 focus-within:ring-2 focus-within:ring-red-100 transition-all"
-                                        onClick={() => setIsComboOpen(true)}>
-                                        <Search size={15} className="ml-3 text-slate-400 shrink-0" />
-                                        <input type="text" placeholder="Xomashyo yoki polfabrikat qidiring..."
-                                            value={prodSearch}
-                                            onChange={e => { setProdSearch(e.target.value); setIsComboOpen(true); setFormData(f => ({ ...f, productId: "", productName: "", costPrice: 0 })); }}
-                                            className="w-full px-3 py-3 text-sm outline-none bg-transparent" />
-                                        <ChevronDown size={15} className={`mr-3 text-slate-400 transition-transform ${isComboOpen ? "rotate-180" : ""}`} />
-                                    </div>
-                                    {isComboOpen && (
-                                        <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-xl z-50 max-h-48 overflow-y-auto">
-                                            {filteredProds.length === 0 ? (
-                                                <div className="px-4 py-3 text-sm text-slate-400">Topilmadi</div>
-                                            ) : filteredProds.map(prod => (
-                                                <button key={prod.id} type="button"
-                                                    onClick={() => selectProduct(prod)}
-                                                    className="w-full text-left px-4 py-2.5 hover:bg-red-50 flex items-center justify-between group">
-                                                    <span className="text-sm font-semibold text-slate-800 group-hover:text-red-700">{prod.name}</span>
-                                                    <span className="text-xs text-slate-400">
-                                                        Qoldiq: <b className={prod.stock <= 0 ? "text-red-500" : ""}>{prod.stock} {prod.unit}</b>
-                                                    </span>
-                                                </button>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-                                {selectedProd && (
-                                    <p className="text-xs font-medium text-slate-500">
-                                        Tannarx: <b className="text-slate-700">{selectedProd.price.toLocaleString()} UZS/{selectedProd.unit}</b> &nbsp;|&nbsp;
-                                        Qoldiq: <b className={selectedProd.stock <= 5 ? "text-red-500" : "text-emerald-600"}>{selectedProd.stock} {selectedProd.unit}</b>
-                                    </p>
-                                )}
-                            </div>
-
-                            {/* Quantity */}
-                            <div className="space-y-1.5">
-                                <label className="text-xs font-bold text-slate-600 uppercase tracking-wider">Chiqariladigan {t('inventory.unit') || 'miqdor'} <span className="text-red-500">*</span></label>
-                                <div className="flex border border-slate-200 rounded-xl overflow-hidden focus-within:border-red-500 focus-within:ring-2 focus-within:ring-red-100 transition-all">
-                                    <input type="number" step="0.01" min="0" placeholder="0"
-                                        value={formData.quantity}
-                                        onChange={e => setFormData(f => ({ ...f, quantity: e.target.value }))}
-                                        className="w-full px-4 py-3 outline-none text-sm font-black text-red-700 bg-transparent" />
-                                    <select value={formData.unit} onChange={e => setFormData(f => ({ ...f, unit: e.target.value }))}
-                                        className="px-3 py-3 bg-slate-50 outline-none text-xs font-medium text-slate-600 border-l border-slate-200">
-                                        {["kg", "litr", "dona", "qop", "blok", "sht", "gr", "ml"].map(u => <option key={u}>{u}</option>)}
+                        {/* Modal Body */}
+                        <form onSubmit={handleSave} className="flex-1 overflow-y-auto p-6 space-y-5">
+                            {/* Header fields */}
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-4 bg-slate-50 rounded-2xl border border-slate-200">
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-700 mb-1.5">Ombor</label>
+                                    <select
+                                        value={formHeader.fromWarehouse}
+                                        onChange={(e) => setFormHeader({ ...formHeader, fromWarehouse: e.target.value })}
+                                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-semibold outline-none focus:ring-2 focus:ring-rose-300"
+                                    >
+                                        {WAREHOUSES.map(w => <option key={w} value={w}>{w}</option>)}
                                     </select>
                                 </div>
-                                {isOverQty && <p className="text-xs text-red-600 font-semibold">⚠️ Ombordan faqat {maxQty} {formData.unit} mavjud!</p>}
-                            </div>
 
-                            {/* Auto loss calculation */}
-                            {formData.quantity && formData.costPrice > 0 && (
-                                <div className="flex items-center gap-3 px-4 py-3 rounded-xl bg-red-50 border border-red-200">
-                                    <AlertCircle size={18} className="text-red-500 shrink-0" />
-                                    <div>
-                                        <p className="text-xs text-red-600 font-medium">Hisoblanadigan zarar</p>
-                                        <p className="text-lg font-black text-red-700">{totalLoss.toLocaleString()} UZS</p>
-                                    </div>
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-700 mb-1.5">Chiqit Sababi</label>
+                                    <select
+                                        value={formHeader.reason}
+                                        onChange={(e) => setFormHeader({ ...formHeader, reason: e.target.value })}
+                                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-semibold outline-none focus:ring-2 focus:ring-rose-300"
+                                    >
+                                        {REASONS.map(r => <option key={r} value={r}>{r}</option>)}
+                                    </select>
                                 </div>
-                            )}
 
-                            {/* Reason */}
-                            <div className="space-y-1.5">
-                                <label className="text-xs font-bold text-slate-600 uppercase tracking-wider">Sabab <span className="text-red-500">*</span></label>
-                                <select value={formData.reason} onChange={e => setFormData(f => ({ ...f, reason: e.target.value }))}
-                                    className="w-full px-4 py-3 rounded-xl border border-slate-200 outline-none focus:border-red-500 text-sm bg-white transition-all">
-                                    {REASONS.map(r => <option key={r}>{r}</option>)}
-                                </select>
-                            </div>
-
-                            {/* Approved by */}
-                            <div className="space-y-1.5">
-                                <label className="text-xs font-bold text-slate-600 uppercase tracking-wider">Tasdiqlovchi xodim <span className="text-red-500">*</span></label>
-                                <select
-                                    value={formData.approvedBy}
-                                    onChange={e => setFormData(f => ({ ...f, approvedBy: e.target.value }))}
-                                    className="w-full px-4 py-3 rounded-xl border border-slate-200 outline-none focus:border-red-500 text-sm transition-all bg-white"
-                                >
-                                    <option value="" disabled>Mas'ul xodimni tanlang...</option>
-                                    <option value="Admin">Admin</option>
-                                    <option value="Menejer">Menejer</option>
-                                    {staffList.filter(s => s.role !== "POS apparati").map(s => (
-                                        <option key={s.id} value={s.name}>{s.name} ({s.role})</option>
-                                    ))}
-                                </select>
-                            </div>
-
-                            <div className="flex items-center justify-between pt-2">
-                                <div className="flex items-center gap-2 text-red-600 bg-red-50 px-3 py-2 rounded-lg text-xs font-medium border border-red-200">
-                                    <AlertCircle size={14} /> Bu amal qaytarib bo&apos;lmaydi. Ehtiyot bo&apos;ling!
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-700 mb-1.5">Tasdiqlovchi Mas'ul</label>
+                                    {staffList.length > 0 ? (
+                                        <select
+                                            value={formHeader.approvedBy}
+                                            onChange={(e) => setFormHeader({ ...formHeader, approvedBy: e.target.value })}
+                                            className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-semibold outline-none focus:ring-2 focus:ring-rose-300"
+                                        >
+                                            {staffList.map((s: any) => {
+                                                const name = s.name || s.fullName || s.username;
+                                                return <option key={s.id || name} value={name}>{name}</option>;
+                                            })}
+                                        </select>
+                                    ) : (
+                                        <input
+                                            type="text"
+                                            value={formHeader.approvedBy}
+                                            onChange={(e) => setFormHeader({ ...formHeader, approvedBy: e.target.value })}
+                                            placeholder="Mas'ul ism-familiyasi"
+                                            className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-semibold outline-none focus:ring-2 focus:ring-rose-300"
+                                        />
+                                    )}
                                 </div>
-                                <div className="flex items-center gap-3">
-                                    <button type="button" onClick={() => setIsModalOpen(false)}
-                                        className="px-5 py-2.5 rounded-xl text-sm font-bold text-slate-600 hover:bg-slate-100 transition-all">
-                                        {t('common.cancel')}
+                            </div>
+
+                            {/* Dynamic Items Builder */}
+                            <div className="space-y-3">
+                                <div className="flex items-center justify-between">
+                                    <h3 className="text-sm font-black text-slate-800 uppercase tracking-wide flex items-center gap-2">
+                                        <Layers size={16} className="text-rose-500" />
+                                        Hisobdan Chiqarilayotgan Mahsulotlar ({formRows.length} ta)
+                                    </h3>
+                                    <button
+                                        type="button"
+                                        onClick={addRow}
+                                        className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 text-rose-700 rounded-xl text-xs font-bold hover:bg-rose-100 transition-all"
+                                    >
+                                        <Plus size={14} /> Qator qo'shish
                                     </button>
-                                    <button type="submit" disabled={isSaving || isOverQty}
-                                        className="flex items-center gap-2 px-6 py-2.5 bg-red-600 text-white rounded-xl text-sm font-bold shadow-lg shadow-red-500/30 hover:bg-red-700 hover:-translate-y-0.5 transition-all disabled:opacity-60">
-                                        {isSaving ? <RotateCw size={16} className="animate-spin" /> : <Trash2 size={16} />}
-                                        {t('nav.ombor_sjisaniya')}
+                                </div>
+
+                                <div className="space-y-2.5">
+                                    {formRows.map((row, index) => {
+                                        const filteredProd = allProducts.filter(p =>
+                                            p.name.toLowerCase().includes(row.search.toLowerCase())
+                                        );
+
+                                        return (
+                                            <div key={index} className="p-3 bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                                                <span className="text-xs font-bold text-slate-400 w-5 text-center hidden sm:block">
+                                                    {index + 1}
+                                                </span>
+
+                                                {/* Combobox Search */}
+                                                <div className="relative flex-1">
+                                                    <input
+                                                        type="text"
+                                                        value={row.search}
+                                                        placeholder="Mahsulot yoki xomashyo qidiring..."
+                                                        onFocus={() => updateRow(index, { isOpen: true })}
+                                                        onChange={(e) => updateRow(index, { search: e.target.value, isOpen: true })}
+                                                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold outline-none focus:bg-white focus:ring-2 focus:ring-rose-300"
+                                                        required
+                                                    />
+                                                    {row.isOpen && (
+                                                        <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-xl max-h-48 overflow-y-auto z-30 divide-y divide-slate-100">
+                                                            {productsLoading ? (
+                                                                <div className="p-3 text-center text-xs text-slate-400">Yuklanmoqda...</div>
+                                                            ) : filteredProd.length === 0 ? (
+                                                                <div className="p-3 text-center text-xs text-slate-400">Topilmadi</div>
+                                                            ) : (
+                                                                filteredProd.map(prod => (
+                                                                    <div
+                                                                        key={prod.id}
+                                                                        onClick={() => selectProductForRow(index, prod)}
+                                                                        className="p-2.5 hover:bg-rose-50 cursor-pointer flex items-center justify-between transition-colors"
+                                                                    >
+                                                                        <div>
+                                                                            <span className="text-sm font-bold text-slate-800">{prod.name}</span>
+                                                                            <span className="ml-2 text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">
+                                                                                {prod.productType}
+                                                                            </span>
+                                                                        </div>
+                                                                        <div className="text-xs font-bold text-rose-600">
+                                                                            Zaxira: {prod.stock} {prod.unit}
+                                                                        </div>
+                                                                    </div>
+                                                                ))
+                                                            )}
+                                                        </div>
+                                                    )}
+                                                </div>
+
+                                                {/* Quantity & Unit */}
+                                                <div className="flex items-center gap-2">
+                                                    <div className="w-28 relative">
+                                                        <input
+                                                            type="number"
+                                                            step="any"
+                                                            min="0.001"
+                                                            value={row.quantity}
+                                                            onChange={(e) => updateRow(index, { quantity: e.target.value })}
+                                                            placeholder="Miqdor"
+                                                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-black text-rose-600 outline-none focus:bg-white focus:ring-2 focus:ring-rose-300"
+                                                            required
+                                                        />
+                                                    </div>
+                                                    <span className="text-xs font-bold text-slate-500 w-12 text-center bg-slate-100 py-2 rounded-xl">
+                                                        {row.unit}
+                                                    </span>
+
+                                                    {/* Current stock hint */}
+                                                    {row.productId && (
+                                                        <span className={`text-[11px] font-semibold px-2 py-1 rounded-lg ${
+                                                            row.currentStock > 0 ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-600"
+                                                        }`}>
+                                                            {row.currentStock} mavjud
+                                                        </span>
+                                                    )}
+
+                                                    {/* Remove Button */}
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => removeRow(index)}
+                                                        disabled={formRows.length === 1}
+                                                        className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-xl disabled:opacity-30 disabled:hover:bg-transparent transition-all"
+                                                    >
+                                                        <Trash2 size={16} />
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+
+                            {/* Modal Footer */}
+                            <div className="pt-4 border-t border-slate-200 flex items-center justify-between">
+                                <div className="text-xs text-slate-500">
+                                    Jami: <b>{formRows.filter(r => r.productId).length} ta</b> chiqariladigan tovar
+                                </div>
+
+                                <div className="flex items-center gap-3">
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsModalOpen(false)}
+                                        className="px-5 py-2.5 border border-slate-200 text-slate-600 rounded-xl text-sm font-bold hover:bg-slate-50 transition-all"
+                                    >
+                                        Bekor qilish
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        disabled={isSaving}
+                                        className="flex items-center gap-2 px-6 py-2.5 bg-gradient-to-r from-rose-500 to-red-600 text-white rounded-xl text-sm font-bold shadow-lg shadow-rose-500/30 hover:opacity-95 disabled:opacity-50 transition-all"
+                                    >
+                                        {isSaving ? "Hisobdan chiqarilmoqda..." : "Chiqitni Tasdiqlash"}
                                     </button>
                                 </div>
                             </div>

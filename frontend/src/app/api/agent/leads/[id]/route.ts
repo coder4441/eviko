@@ -1,3 +1,4 @@
+export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/backend/db";
 
@@ -21,3 +22,17 @@ export async function PATCH(request: Request, { params }: { params: { id: string
         return NextResponse.json({ error: "Ichki server xatosi" }, { status: 500 });
     }
 }
+
+export async function DELETE(request: Request, { params }: { params: { id: string } }) {
+    try {
+        const id = params.id;
+        await prisma.potentialClient.delete({
+            where: { id }
+        });
+        return NextResponse.json({ success: true });
+    } catch (error) {
+        console.error("Agent leads DELETE xatosi:", error);
+        return NextResponse.json({ error: "Ichki server xatosi" }, { status: 500 });
+    }
+}
+

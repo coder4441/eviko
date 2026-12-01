@@ -20,7 +20,7 @@ export async function GET(request: NextRequest) {
             return NextResponse.json({ error: "Muassasa topilmadi" }, { status: 404 });
         }
 
-        let menuSettings = { logoUrl: "", phone: tenant.phone || "", instagram: "", telegram: "", themeColor: "#f97316" };
+        let menuSettings = { logoUrl: "", phone: tenant.phone || "", instagram: "", telegram: "", themeColor: "#f97316", wifiName: "", wifiPassword: "" };
         try {
             if (tenant.settings) {
                 const parsed = JSON.parse((tenant.settings) as string);
@@ -29,7 +29,9 @@ export async function GET(request: NextRequest) {
                     phone: parsed.phone || tenant.phone || "",
                     instagram: parsed.instagram || "",
                     telegram: parsed.telegram || "",
-                    themeColor: parsed.themeColor || "#f97316"
+                    themeColor: parsed.themeColor || "#f97316",
+                    wifiName: parsed.wifiName || "",
+                    wifiPassword: parsed.wifiPassword || ""
                 };
             }
         } catch {}
@@ -57,7 +59,7 @@ export async function POST(request: NextRequest) {
         }
 
         const body = await request.json();
-        const { logoUrl, phone, instagram, telegram, themeColor } = body;
+        const { logoUrl, phone, instagram, telegram, themeColor, wifiName, wifiPassword } = body;
 
         const tenant = await prisma.tenant.findUnique({
             where: { id: session.tenantId }
@@ -80,7 +82,9 @@ export async function POST(request: NextRequest) {
             phone: phone !== undefined ? phone : (existingSettings.phone || tenant.phone || ""),
             instagram: instagram !== undefined ? instagram : (existingSettings.instagram || ""),
             telegram: telegram !== undefined ? telegram : (existingSettings.telegram || ""),
-            themeColor: themeColor !== undefined ? themeColor : (existingSettings.themeColor || "#f97316")
+            themeColor: themeColor !== undefined ? themeColor : (existingSettings.themeColor || "#f97316"),
+            wifiName: wifiName !== undefined ? wifiName : (existingSettings.wifiName || ""),
+            wifiPassword: wifiPassword !== undefined ? wifiPassword : (existingSettings.wifiPassword || "")
         };
 
         await prisma.tenant.update({

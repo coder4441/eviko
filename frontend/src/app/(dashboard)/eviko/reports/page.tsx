@@ -165,13 +165,19 @@ export default function UbtReportsPage() {
         return realReturns.map(e => {
             const dateObj = new Date(e.createdAt || e.date);
             const dateStr = dateObj.toLocaleDateString("en-GB") + " " + dateObj.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-            const price = e.product?.sellingPrice || 15000;
+            const amount = typeof e.amount === "number" ? e.amount : ((e.quantity || 1) * (e.product?.sellingPrice || 0));
             return {
+                id: e.id,
                 date: dateStr,
                 dish: e.productName,
+                returnNumber: e.returnNumber,
                 waiter: e.employee || "Noma'lum",
-                reason: "Qaytarilgan",
-                amount: e.quantity * price,
+                customer: e.customerName && e.customerName !== "-" ? e.customerName : "Chakana mijoz",
+                reason: e.reason || "Qaytarilgan",
+                method: e.refundMethod || "Naqd pul",
+                amount: amount,
+                quantity: e.quantity || 1,
+                restocked: Boolean(e.restocked),
             };
         });
     }, [realReturns]);
@@ -479,10 +485,16 @@ export default function UbtReportsPage() {
                 {activeTab === "return" && (
                     <div className="space-y-6 animate-slide-up">
                         <div className="flex items-center justify-between mb-2">
-                            <h2 className="section-title text-red-400">Bekor qilingan / Qaytarilgan zakazlar</h2>
-                            <p className="font-bold text-red-500">
-                                Jami yo'qotish: {formatCurrency(RETURN_DATA.reduce((s, r) => s + r.amount, 0))}
-                            </p>
+                            <div>
+                                <h2 className="section-title text-red-500">Mijozdan qaytaruvlar (Vozvrat)</h2>
+                                <p className="text-xs text-slate-400 mt-1">Sotuvdan qaytarilgan tovarlar va cheklar hisoboti</p>
+                            </div>
+                            <div className="text-right">
+                                <span className="text-xs text-slate-400">Jami qaytarilgan:</span>
+                                <p className="font-bold text-red-600 text-lg">
+                                    {formatCurrency(RETURN_DATA.reduce((s, r) => s + r.amount, 0))}
+                                </p>
+                            </div>
                         </div>
                         {RETURN_DATA.length === 0 ? renderEmptyData() : (
                             <div className="overflow-x-auto">
@@ -490,20 +502,49 @@ export default function UbtReportsPage() {
                                     <thead>
                                         <tr>
                                             <th className="whitespace-nowrap">Sana / Vaqt</th>
-                                            <th className="whitespace-nowrap">Taom nomi</th>
-                                            <th className="whitespace-nowrap">Ofitsiant</th>
+                                            <th className="whitespace-nowrap">Hujjat / Chek</th>
+                                            <th className="whitespace-nowrap">Mahsulot</th>
+                                            <th className="whitespace-nowrap">Mijoz / Kassir</th>
+                                            <th className="whitespace-nowrap">To'lov turi</th>
+                                            <th className="whitespace-nowrap">Ombor holati</th>
                                             <th className="whitespace-nowrap">Sabab</th>
-                                            <th className="whitespace-nowrap">Summa</th>
+                                            <th className="whitespace-nowrap text-right">Summa</th>
                                         </tr>
                                     </thead>
                                     <tbody>
                                         {RETURN_DATA.map((r, i) => (
-                                            <tr key={i}>
-                                                <td className="text-slate-400 whitespace-nowrap">{r.date}</td>
-                                                <td className="font-medium whitespace-nowrap">{r.dish}</td>
-                                                <td className="whitespace-nowrap">{r.waiter}</td>
-                                                <td className="text-red-400 whitespace-nowrap">{r.reason}</td>
-                                                <td className="font-semibold text-slate-800 whitespace-nowrap">{formatCurrency(r.amount)}</td>
+                                            <tr key={i} className="hover:bg-slate-50 transition-colors">
+                                                <td className="text-slate-400 whitespace-nowrap text-xs">{r.date}</td>
+                                                <td className="font-mono text-xs text-indigo-600 whitespace-nowrap">
+                                                    {r.returnNumber || `#${r.id?.slice(-6).toUpperCase()}`}
+                                                </td>
+                                                <td className="font-medium whitespace-nowrap">
+                                                    {r.dish} <span className="text-xs text-slate-400 font-normal">({r.quantity} ta)</span>
+                                                </td>
+                                                <td className="whitespace-nowrap text-xs text-slate-600">
+                                                    <div>{r.customer}</div>
+                                                    <div className="text-[10px] text-slate-400">Kassir: {r.waiter}</div>
+                                                </td>
+                                                <td className="whitespace-nowrap text-xs text-slate-600">
+                                                    <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px]">
+                                                        {r.method}
+                                                    </span>
+                                                </td>
+                                                <td className="whitespace-nowrap text-xs">
+                                                    {r.restocked ? (
+                                                        <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px]">
+                                                            Omborga qaytgan
+                                                        </span>
+                                                    ) : (
+                                                        <span className="px-2 py-0.5 rounded bg-red-50 text-red-700 border border-red-200 text-[11px]">
+                                                            Brak / Chiqit
+                                                        </span>
+                                                    )}
+                                                </td>
+                                                <td className="text-slate-600 whitespace-nowrap text-xs">{r.reason}</td>
+                                                <td className="font-semibold text-red-600 whitespace-nowrap text-right">
+                                                    -{formatCurrency(r.amount)}
+                                                </td>
                                             </tr>
                                         ))}
                                     </tbody>

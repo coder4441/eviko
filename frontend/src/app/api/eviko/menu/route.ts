@@ -162,12 +162,14 @@ export async function GET(request: NextRequest) {
             warehouse: p.warehouse || "",
             inStock: Number(p.inStock) !== 0,
             hasBarcode: Number(p.hasBarcode) !== 0,
+            barcode: p.barcode ?? "",
             autoCalculate: Number(p.autoCalculate) !== 0,
             stock: Number(p.stock),
             unit: p.unit,
             image: p.image ?? null,
             printerIp: p.printerIp ?? null,
             isSetMenu: Number(p.isSetMenu) !== 0,
+            isBatchCooked: p.sku === "batch_cooked",
             modifiers: (() => { try { return p.modifiers ? (typeof p.modifiers === "string" ? JSON.parse(p.modifiers) : (p.modifiers as any)) : []; } catch { return []; } })(),
             recipes: (() => { try { return (p as any).recipes ? (typeof (p as any).recipes === "string" ? JSON.parse((p as any).recipes) : ((p as any).recipes as any)) : []; } catch { return []; } })(),
         }));
@@ -191,7 +193,7 @@ export async function POST(request: NextRequest) {
         }
 
         const body = await request.json();
-        const { id, name, category, sellingPrice, costPrice, type, warehouse, stock, unit, image, printerIp, isSetMenu, modifiers, recipes, inStock, hasBarcode, autoCalculate } = body;
+        const { id, name, category, sellingPrice, costPrice, type, warehouse, stock, unit, image, printerIp, isSetMenu, modifiers, recipes, inStock, hasBarcode, autoCalculate, isBatchCooked, barcode } = body;
 
         if (!name) return NextResponse.json({ error: "Nomi kiritilishi shart" }, { status: 400 });
 
@@ -204,8 +206,10 @@ export async function POST(request: NextRequest) {
         const piVal = printerIp || null;
         const isSetMenuVal = isSetMenu ? 1 : 0;
         const inStockVal = (inStock === false || inStock === 0) ? 0 : 1;
-        const hasBarcodeVal = hasBarcode ? 1 : 0;
+        const hasBarcodeVal = (hasBarcode || barcode) ? 1 : 0;
+        const barcodeVal = barcode ? String(barcode).trim() : null;
         const autoCalculateVal = (autoCalculate === false || autoCalculate === 0) ? 0 : 1;
+        const skuVal = isBatchCooked ? "batch_cooked" : null;
         const typeVal = (type === "mahsulot" ? "mahsulot" : "taom");
         const warehouseVal = warehouse || null;
         const modifiersVal = modifiers && Array.isArray(modifiers) && modifiers.length > 0 ? JSON.stringify(modifiers) : null;
@@ -243,7 +247,9 @@ export async function POST(request: NextRequest) {
                     recipes: recipesVal, 
                     inStock: inStockVal, 
                     hasBarcode: hasBarcodeVal, 
-                    autoCalculate: autoCalculateVal
+                    barcode: barcodeVal,
+                    autoCalculate: autoCalculateVal,
+                    sku: skuVal
                 }
             });
             return NextResponse.json({ success: true, action: "updated", id: targetId });
@@ -269,7 +275,9 @@ export async function POST(request: NextRequest) {
                     recipes: recipesVal, 
                     inStock: inStockVal, 
                     hasBarcode: hasBarcodeVal, 
-                    autoCalculate: autoCalculateVal
+                    barcode: barcodeVal,
+                    autoCalculate: autoCalculateVal,
+                    sku: skuVal
                 }
             });
             return NextResponse.json({ success: true, action: "created", id: newId }, { status: 201 });
@@ -288,30 +296,94 @@ export async function DELETE(request: NextRequest) {
         const body = await request.json();
         const { id, name } = body;
 
-        if (id) {
-            const existing = await prisma.product.findFirst({
-                where: { id, tenantId },
-                select: { name: true }
-            });
-            if (existing) {
-                const active = await isProductInActiveOrder(tenantId, existing.name, id);
-                if (active) return NextResponse.json({ error: "Faol zakazda bo'lgan mahsulotni o'chirish mumkin emas, mijoz oldin to'lov qilishi kerak!" }, { status: 400 });
-            }
-            await prisma.product.deleteMany({
-                where: { id, tenantId }
-            });
-        } else if (name) {
-            const active = await isProductInActiveOrder(tenantId, name);
-            if (active) return NextResponse.json({ error: "Faol zakazda bo'lgan mahsulotni o'chirish mumkin emas, mijoz oldin to'lov qilishi kerak!" }, { status: 400 });
-            await prisma.product.deleteMany({
-                where: { name, tenantId }
-            });
-        } else {
+        if (!id && !name) {
             return NextResponse.json({ error: "ID yoki nom kiritilmagan" }, { status: 400 });
         }
 
-        return NextResponse.json({ success: true });
+        // 1. O'chirilishi kerak bo'lgan mahsulot(lar)ni topamiz
+        const productsToDelete = await prisma.product.findMany({
+            where: id ? { id, tenantId } : { name, tenantId },
+            select: { id: true, name: true }
+        });
+
+        if (productsToDelete.length === 0) {
+            return NextResponse.json({ success: true, message: "Mahsulot allaqachon o'chirilgan" });
+        }
+
+        // 2. Faol zakazda bormi tekshiramiz
+        for (const p of productsToDelete) {
+            const active = await isProductInActiveOrder(tenantId, p.name, p.id);
+            if (active) {
+                return NextResponse.json({ error: `"${p.name}" faol zakazda bo'lganligi sababli o'chirib bo'lmaydi. Mijoz avval to'lov qilishi yoki bekor qilinishi lozim!` }, { status: 400 });
+            }
+        }
+
+        const targetIds = productsToDelete.map(p => p.id);
+
+        // 3. Foreign-key xavfsizligi: Tarixiy cheklar va hisobotlar buzilmasligi uchun productId ni null qilamiz
+        try {
+            await prisma.transactionItem.updateMany({
+                where: { productId: { in: targetIds } },
+                data: { productId: null }
+            });
+        } catch {}
+
+        try {
+            await (prisma as any).salesReturnItem.updateMany({
+                where: { productId: { in: targetIds } },
+                data: { productId: null }
+            });
+        } catch {}
+
+        try {
+            await prisma.inventoryReceipt.updateMany({
+                where: { productId: { in: targetIds } },
+                data: { productId: null }
+            });
+        } catch {}
+
+        try {
+            await prisma.inventoryExpenditure.updateMany({
+                where: { productId: { in: targetIds } },
+                data: { productId: null }
+            });
+        } catch {}
+
+        try {
+            await prisma.inventoryWriteoff.updateMany({
+                where: { productId: { in: targetIds } },
+                data: { productId: null }
+            });
+        } catch {}
+
+        try {
+            await prisma.inventoryTransfer.updateMany({
+                where: { productId: { in: targetIds } },
+                data: { productId: null }
+            });
+        } catch {}
+
+        try {
+            await prisma.inventoryCount.updateMany({
+                where: { productId: { in: targetIds } },
+                data: { productId: null }
+            });
+        } catch {}
+
+        try {
+            await prisma.warehouseStock.deleteMany({
+                where: { tenantId, itemId: { in: targetIds } }
+            });
+        } catch {}
+
+        // 4. Mahsulotni xavfsiz o'chiramiz
+        await prisma.product.deleteMany({
+            where: { id: { in: targetIds }, tenantId }
+        });
+
+        return NextResponse.json({ success: true, deletedCount: targetIds.length });
     } catch (error) {
+        console.error("Menu item delete error:", error);
         return NextResponse.json({ error: String(error) }, { status: 500 });
     }
 }

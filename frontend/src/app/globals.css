@@ -1,12 +1,13 @@
-/* Font: Times New Roman (system font) */
+/* Font: Inter — Modern SaaS Standard */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap');
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-/* Times New Roman system font */
+/* Modern Inter font for entire app */
 * {
-  font-family: 'Times New Roman', Times, serif !important;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
 }
 
 /* ── SYSTEM THEME (Light) ─────────────────────────────────────── */
@@ -48,8 +49,11 @@ body {
   overflow-x: hidden;
   background-color: var(--bg-primary);
   color: var(--text-primary);
-  font-family: 'Times New Roman', Times, serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   transition: background-color 0.3s ease, color 0.3s ease;
+  letter-spacing: -0.01em;
 }
 
 ::-webkit-scrollbar {
@@ -366,15 +370,15 @@ body {
 }
 
 /* Sidebar & Header backgrounds */
-aside,
-header {
+aside:not(.site-aside),
+header:not(.site-header) {
   background-color: var(--bg-card) !important;
   border-color: var(--border) !important;
   transition: background-color 0.3s ease, border-color 0.3s ease;
 }
 
 /* Input backgrounds for light mode */
-select,
+select:not(.site-header select),
 input[type="text"],
 input[type="number"],
 input[type="date"] {
@@ -485,88 +489,231 @@ select option {
 
 /* ══════════════════════════════════════════════════════════════
    AGENT-PORTAL DARK SCOPE
-   agent-portal-dark ichida global light-theme override'larni
-   bekor qilamiz – dark dizayn to'g'ri ko'rinishi uchun.
+   agent-portal-dark ichida barcha matnlar va elementlar
+   aniq, ravshan va yorqin ko'rinishi uchun.
 ══════════════════════════════════════════════════════════════ */
-.agent-portal-dark,
+.agent-portal-dark {
+  background-color: #0b1120 !important;
+  color: #f8fafc !important;
+}
+
 .agent-portal-dark * {
   --tw-text-opacity: 1;
 }
 
-/* Matn ranglari */
-.agent-portal-dark .text-white {
+/* Ravshan va yorqin matn ranglari */
+.agent-portal-dark .text-white,
+.agent-portal-dark h1,
+.agent-portal-dark h2,
+.agent-portal-dark h3,
+.agent-portal-dark h4 {
   color: #ffffff !important;
 }
+
 .agent-portal-dark .text-slate-100 {
-  color: #f1f5f9 !important;
+  color: #f8fafc !important;
 }
+
 .agent-portal-dark .text-slate-200 {
   color: #e2e8f0 !important;
 }
+
 .agent-portal-dark .text-slate-300 {
   color: #cbd5e1 !important;
 }
+
 .agent-portal-dark .text-slate-400 {
   color: #94a3b8 !important;
 }
+
 .agent-portal-dark .text-slate-500 {
-  color: #64748b !important;
+  color: #94a3b8 !important;
 }
+
+.agent-portal-dark .text-sky-300 {
+  color: #7dd3fc !important;
+}
+
 .agent-portal-dark .text-sky-400 {
   color: #38bdf8 !important;
 }
-.agent-portal-dark .text-green-400 {
-  color: #4ade80 !important;
+
+.agent-portal-dark .text-green-400,
+.agent-portal-dark .text-emerald-400 {
+  color: #34d399 !important;
 }
-.agent-portal-dark .text-red-400 {
+
+.agent-portal-dark .text-amber-400,
+.agent-portal-dark .text-yellow-400 {
+  color: #fbbf24 !important;
+}
+
+.agent-portal-dark .text-purple-400 {
+  color: #c084fc !important;
+}
+
+.agent-portal-dark .text-cyan-400 {
+  color: #22d3ee !important;
+}
+
+.agent-portal-dark .text-red-400,
+.agent-portal-dark .text-rose-400 {
   color: #f87171 !important;
 }
 
 /* Fon ranglari */
+.agent-portal-dark .bg-slate-950 {
+  background-color: #020617 !important;
+}
+
 .agent-portal-dark .bg-slate-900 {
   background-color: #0f172a !important;
 }
+
 .agent-portal-dark .bg-slate-800 {
   background-color: #1e293b !important;
 }
+
+.agent-portal-dark .bg-slate-800\/90 {
+  background-color: rgba(30, 41, 59, 0.9) !important;
+}
+
 .agent-portal-dark .bg-slate-800\/80 {
   background-color: rgba(30, 41, 59, 0.8) !important;
 }
-.agent-portal-dark .bg-slate-800\/50 {
+
+.agent-portal-dark .bg-slate-800\/50,
+.agent-portal-dark .bg-slate-800\/40 {
   background-color: rgba(30, 41, 59, 0.5) !important;
 }
+
 .agent-portal-dark .bg-slate-700 {
   background-color: #334155 !important;
 }
-.agent-portal-dark .bg-slate-700\/50 {
-  background-color: rgba(51, 65, 85, 0.5) !important;
-}
 
 /* Border ranglari */
+.agent-portal-dark .border-slate-800 {
+  border-color: #1e293b !important;
+}
+
 .agent-portal-dark .border-slate-700 {
   border-color: #334155 !important;
 }
-.agent-portal-dark .border-slate-700\/50 {
-  border-color: rgba(51, 65, 85, 0.5) !important;
-}
 
-/* Hover */
-.agent-portal-dark .hover\:bg-slate-700\/50:hover {
-  background-color: rgba(51, 65, 85, 0.5) !important;
-}
-.agent-portal-dark .hover\:text-white:hover {
-  color: #ffffff !important;
-}
-
-/* Aside – global aside override'ni bekor qilamiz */
+/* Aside va Header */
 .agent-portal-dark aside {
-  background-color: #1e293b !important;
+  background-color: #0f172a !important;
+  border-color: #1e293b !important;
+}
+
+.agent-portal-dark header {
+  background-color: rgba(15, 23, 42, 0.95) !important;
+  border-color: #1e293b !important;
+}
+
+/* Input, Select, Textarea */
+.agent-portal-dark input:not([type="submit"]):not([type="button"]),
+.agent-portal-dark textarea {
+  background-color: #020617 !important;
+  color: #ffffff !important;
   border-color: #334155 !important;
 }
 
-/* Active nav link */
-.agent-portal-dark .bg-sky-500\/10 {
-  background-color: rgba(14, 165, 233, 0.1) !important;
+/* ─── EVIKO AGENT PORTAL FULL BLUE THEME ───────────────────────── */
+.agent-portal-dark,
+.agent-portal-blue-theme {
+  background: linear-gradient(135deg, #061329 0%, #0a1e3f 50%, #081730 100%) !important;
+  background-attachment: fixed !important;
+  color: #f1f5f9 !important;
+}
+
+/* Sidebar & Header */
+.agent-portal-dark aside {
+  background-color: #091d38 !important;
+  border-right-color: #173860 !important;
+}
+
+.agent-portal-dark header {
+  background-color: rgba(9, 29, 56, 0.96) !important;
+  border-bottom-color: #173860 !important;
+}
+
+/* All Cards, Panels, and Containers into Rich Deep Royal Blue */
+.agent-portal-dark .bg-slate-900,
+.agent-portal-dark .bg-slate-900\/95,
+.agent-portal-dark .bg-slate-900\/90,
+.agent-portal-dark .bg-slate-900\/80,
+.agent-portal-dark .bg-slate-900\/70,
+.agent-portal-dark .bg-slate-900\/60,
+.agent-portal-dark .bg-slate-900\/50,
+.agent-portal-dark .bg-slate-900\/40 {
+  background-color: #0d264a !important;
+  background-image: linear-gradient(145deg, rgba(16, 44, 84, 0.95) 0%, rgba(11, 31, 62, 0.98) 100%) !important;
+}
+
+/* Nested Sub-cards, Buttons and Table elements */
+.agent-portal-dark .bg-slate-800,
+.agent-portal-dark .bg-slate-800\/95,
+.agent-portal-dark .bg-slate-800\/90,
+.agent-portal-dark .bg-slate-800\/80,
+.agent-portal-dark .bg-slate-800\/60,
+.agent-portal-dark .bg-slate-800\/40,
+.agent-portal-dark .bg-slate-800\/30 {
+  background-color: #123463 !important;
+}
+
+/* Deep input backgrounds and wells */
+.agent-portal-dark .bg-slate-950,
+.agent-portal-dark .bg-slate-950\/95,
+.agent-portal-dark .bg-slate-950\/90,
+.agent-portal-dark .bg-slate-950\/80,
+.agent-portal-dark .bg-slate-950\/70,
+.agent-portal-dark .bg-slate-950\/60 {
+  background-color: #07172e !important;
+}
+
+/* Blue Borders */
+.agent-portal-dark .border-slate-800,
+.agent-portal-dark .border-slate-800\/90,
+.agent-portal-dark .border-slate-800\/80,
+.agent-portal-dark .border-slate-800\/60,
+.agent-portal-dark .border-slate-700,
+.agent-portal-dark .border-slate-700\/80,
+.agent-portal-dark .border-slate-700\/60,
+.agent-portal-dark .border-slate-700\/50 {
+  border-color: rgba(30, 72, 128, 0.75) !important;
+}
+
+/* Hover glow for cards */
+.agent-portal-dark .hover\:border-slate-700:hover,
+.agent-portal-dark .hover\:border-slate-600:hover {
+  border-color: rgba(56, 189, 248, 0.6) !important;
+  box-shadow: 0 4px 20px rgba(14, 165, 233, 0.2) !important;
+}
+
+/* Inputs, Textareas and Selects */
+.agent-portal-dark input,
+.agent-portal-dark textarea,
+.agent-portal-dark select {
+  background-color: #07172e !important;
+  border-color: #1a4175 !important;
+  color: #ffffff !important;
+}
+
+.agent-portal-dark input::placeholder,
+.agent-portal-dark textarea::placeholder {
+  color: rgba(186, 230, 253, 0.5) !important;
+}
+
+.agent-portal-dark select option {
+  background-color: #091d38 !important;
+  color: #ffffff !important;
+}
+
+/* Mobile bottom navigation */
+.agent-portal-dark nav.md\:hidden {
+  background-color: rgba(9, 29, 56, 0.98) !important;
+  border-top-color: #173860 !important;
 }
 
 /* Fade-in animatsiya */
@@ -576,4 +723,104 @@ select option {
 }
 .animate-fade-in {
   animation: fade-in 0.4s ease-out both;
+}
+
+/* Slide-in left (mobile sidebar) */
+@keyframes slide-in-left {
+  from { transform: translateX(-100%); opacity: 0; }
+  to   { transform: translateX(0); opacity: 1; }
+}
+.animate-slide-in-left {
+  animation: slide-in-left 0.28s cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+}
+
+/* Scale-in (modals) */
+@keyframes scale-in {
+  from { transform: scale(0.96); opacity: 0; }
+  to   { transform: scale(1); opacity: 1; }
+}
+.animate-scale-in {
+  animation: scale-in 0.2s ease-out both;
+}
+
+/* Shimmer effect for skeletons */
+@keyframes shimmer {
+  0%   { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.shimmer {
+  background: linear-gradient(90deg,
+    var(--bg-elevated) 25%,
+    var(--bg-card) 50%,
+    var(--bg-elevated) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.6s infinite;
+}
+
+/* Number/monospace for prices */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+/* ─── EVIKO 3D LOGO ANIMATIONS ───────────────────────────── */
+@keyframes eviko3dFloat {
+  0% {
+    transform: perspective(800px) rotateX(8deg) rotateY(-10deg) translateY(-2px) translateZ(6px);
+    filter: drop-shadow(0 0 6px rgba(0, 200, 255, 0.75)) drop-shadow(0 4px 12px rgba(0, 110, 255, 0.45));
+  }
+  25% {
+    transform: perspective(800px) rotateX(4deg) rotateY(10deg) translateY(1px) translateZ(12px);
+    filter: drop-shadow(0 0 8px rgba(0, 220, 255, 0.85)) drop-shadow(0 5px 16px rgba(0, 140, 255, 0.55));
+  }
+  50% {
+    transform: perspective(800px) rotateX(-6deg) rotateY(12deg) translateY(2px) translateZ(10px);
+    filter: drop-shadow(0 0 10px rgba(0, 220, 255, 0.9)) drop-shadow(0 6px 18px rgba(0, 140, 255, 0.6));
+  }
+  75% {
+    transform: perspective(800px) rotateX(-4deg) rotateY(-8deg) translateY(-1px) translateZ(14px);
+    filter: drop-shadow(0 0 8px rgba(0, 210, 255, 0.85)) drop-shadow(0 5px 14px rgba(0, 120, 255, 0.55));
+  }
+  100% {
+    transform: perspective(800px) rotateX(8deg) rotateY(-10deg) translateY(-2px) translateZ(6px);
+    filter: drop-shadow(0 0 6px rgba(0, 200, 255, 0.75)) drop-shadow(0 4px 12px rgba(0, 110, 255, 0.45));
+  }
+}
+
+@keyframes eviko3dPulseGlow {
+  0%, 100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes eviko3dShineSweep {
+  0% {
+    transform: translateX(-180%) skewX(-22deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  45%, 100% {
+    transform: translateX(240%) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+.animate-eviko-3d {
+  animation: eviko3dFloat 7s ease-in-out infinite;
+  transform-style: preserve-3d;
+  will-change: transform, filter;
+}
+
+.animate-eviko-glow {
+  animation: eviko3dPulseGlow 3s ease-in-out infinite;
+}
+
+.animate-eviko-shine {
+  animation: eviko3dShineSweep 4.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }

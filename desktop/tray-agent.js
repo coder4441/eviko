@@ -39,7 +39,7 @@ function probeTcp(ip, port, timeout = 1500) {
 // VPS: .print_queue faylga yozadi → pollJobs uni olib lokal chop etadi)
 async function processQueue(serverUrl) {
     try {
-        const res = await fetch(`${serverUrl}/api/smart/print-queue/process`, {
+        const res = await fetch(`${serverUrl}/api/eviko/print-queue/process`, {
             method: 'POST',
             signal: AbortSignal.timeout(30000),
         });
@@ -62,7 +62,7 @@ async function processQueue(serverUrl) {
 // ─── Heartbeat: saqlangan printerlarni lokal probe qilib serverga yuborish ───
 async function heartbeat(serverUrl) {
     try {
-        const res = await fetch(`${serverUrl}/api/smart/printer-heartbeat`, {
+        const res = await fetch(`${serverUrl}/api/eviko/printer-heartbeat`, {
             signal: AbortSignal.timeout(10000),
         });
         if (!res.ok) return;
@@ -92,7 +92,7 @@ async function heartbeat(serverUrl) {
         }
         if (results.length === 0) return;
 
-        await fetch(`${serverUrl}/api/smart/printer-heartbeat`, {
+        await fetch(`${serverUrl}/api/eviko/printer-heartbeat`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ agentId: 'tray-agent', printers: results }),
@@ -139,7 +139,7 @@ async function syncPrinters(serverUrl, forceDiscover = false) {
             .filter(p => p.method === 'usb' && p.name)
             .map(p => p.name);
 
-        const res = await fetch(`${serverUrl}/api/smart/agent-printers`, {
+        const res = await fetch(`${serverUrl}/api/eviko/agent-printers`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -204,7 +204,7 @@ async function flushAck(serverUrl) {
     const ids = pendingAck;
     pendingAck = [];
     try {
-        await fetch(`${serverUrl}/api/smart/poll-jobs`, {
+        await fetch(`${serverUrl}/api/eviko/poll-jobs`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ ack: ids }),
@@ -254,7 +254,7 @@ async function drainPrinter(serverUrl, key) {
 
 // Bitta long-poll: job'larni oladi va navbatga soladi (print'ni KUTMAYDI)
 async function pollOnce(serverUrl) {
-    const res = await fetch(`${serverUrl}/api/smart/poll-jobs?v=2`, {
+    const res = await fetch(`${serverUrl}/api/eviko/poll-jobs?v=2`, {
         signal: AbortSignal.timeout(30000),
     });
     if (!res.ok) return;

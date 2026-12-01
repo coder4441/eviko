@@ -25,7 +25,7 @@ async function main() {
     await prisma.superAdmin.deleteMany({});
 
     // Create super admin
-    const superAdminPasswordHash = await bcryptjs.hash("superadmin123", 10);
+    const superAdminPasswordHash = await bcryptjs.hash("123456", 10);
     await prisma.superAdmin.create({
         data: {
             passwordHash: superAdminPasswordHash,
@@ -35,10 +35,10 @@ async function main() {
     console.log("✅ Super Admin created");
 
     // Create tenants
-    const tenant1PasswordHash = await bcryptjs.hash("ali123", 10);
-    const tenant2PasswordHash = await bcryptjs.hash("fatima123", 10);
-    const tenant3PasswordHash = await bcryptjs.hash("yusuf123", 10);
-    const ubtPasswordHash  = await bcryptjs.hash("zimzim123", 10);
+    const tenant1PasswordHash = await bcryptjs.hash("123456", 10);
+    const tenant2PasswordHash = await bcryptjs.hash("123456", 10);
+    const tenant3PasswordHash = await bcryptjs.hash("123456", 10);
+    const ubtPasswordHash  = await bcryptjs.hash("123456", 10);
 
     const tenant1 = await prisma.tenant.create({
         data: {
@@ -252,7 +252,7 @@ async function main() {
         const tenant = [tenant1, tenant2, tenant3][i];
         for (const staff of staffData) {
             const uniqueUsername = `${staff.username}${i + 1}`;
-            const passwordHash = await bcryptjs.hash(uniqueUsername + "123", 10);
+            const passwordHash = await bcryptjs.hash("123456", 10);
             await prisma.staff.create({
                 data: {
                     tenantId: tenant.id,
@@ -353,7 +353,7 @@ async function main() {
     ];
 
     for (const s of ubtStaffData) {
-        const passwordHash = await bcryptjs.hash(s.username + "123", 10);
+        const passwordHash = await bcryptjs.hash("123456", 10);
         await prisma.staff.create({
             data: {
                 tenantId: ubtTenant.id,

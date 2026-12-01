@@ -341,7 +341,7 @@ public class RawPrint {
         Int32 dwWritten = 0;
         IntPtr hPrinter = IntPtr.Zero;
         DOCINFOA di = new DOCINFOA();
-        di.pDocName = "SMART POS Invoice V2";
+        di.pDocName = "EVIKO POS Chek";
         di.pDataType = null;
         bool ok = false;
         if (OpenPrinter(szPrinterName, out hPrinter, IntPtr.Zero)) {
@@ -434,6 +434,135 @@ async function printRaw(printerName, base64data, options = {}) {
     }
 }
 
+/**
+ * Oddiy matnni ESC/POS uchun ASCII/Lotin formatiga o'tkazish
+ */
+function toAsciiText(text) {
+    if (!text) return "";
+    return String(text)
+        .replace(/[\u02BB\u2018\u2019']/g, "'")
+        .replace(/[\u201C\u201D"]/g, '"')
+        .replace(/[\u0400-\u04FF]/g, (c) => {
+            const map = {
+                "А":"A","Б":"B","В":"V","Г":"G","Д":"D","Е":"E","Ж":"J","З":"Z","И":"I",
+                "К":"K","Л":"L","М":"M","Н":"N","О":"O","П":"P","Р":"R","С":"S","Т":"T",
+                "У":"U","Ф":"F","Х":"X","Ч":"Ch","Ш":"Sh","Э":"E","Ю":"Yu","Я":"Ya",
+                "а":"a","б":"b","в":"v","г":"g","д":"d","е":"e","ж":"j","з":"z","и":"i",
+                "к":"k","л":"l","м":"m","н":"n","о":"o","п":"p","р":"r","с":"s","т":"t",
+                "у":"u","ф":"f","х":"x","ч":"ch","ш":"sh","э":"e","ю":"yu","я":"ya"
+            };
+            return map[c] || c;
+        });
+}
+
+/**
+ * POS buyurtma obyektidan to'g'ridan-to'g'ri ESC/POS bytelar buferini shakllantirish
+ */
+function buildReceiptBuffer(job) {
+    const ESC = 0x1b, GS = 0x1d;
+    const bufs = [
+        Buffer.from([ESC, 0x40]), // Init printer
+        Buffer.from([ESC, 0x61, 1]), // Center align
+        Buffer.from([ESC, 0x45, 1]), // Bold on
+    ];
+
+    const title = job.receiptType === 'kitchen' ? '*** OSHXONA BUYURTMA ***' : (job.shopName || 'EVIKO POS');
+    bufs.push(Buffer.from(toAsciiText(title) + '\n', 'utf8'));
+    bufs.push(Buffer.from([ESC, 0x45, 0])); // Bold off
+
+    if (job.tableName) {
+        bufs.push(Buffer.from(toAsciiText(`Stol: ${job.tableName}`) + '\n', 'utf8'));
+    }
+    if (job.waiterName) {
+        bufs.push(Buffer.from(toAsciiText(`Xodim: ${job.waiterName}`) + '\n', 'utf8'));
+    }
+    const timeStr = job.time || new Date().toLocaleTimeString("uz-UZ");
+    bufs.push(Buffer.from(`Vaqt: ${timeStr}\n`, 'utf8'));
+
+    bufs.push(Buffer.from([ESC, 0x61, 0])); // Left align
+    bufs.push(Buffer.from('--------------------------------\n', 'utf8'));
+
+    if (Array.isArray(job.items)) {
+        for (const it of job.items) {
+            const name = toAsciiText(it.name || it.item?.name || 'Mahsulot');
+            const qty = Number(it.qty || 1);
+            const price = Number(it.price || it.item?.price || 0);
+            const total = price * qty;
+            
+            // Format: Taom x 2  40 000
+            const left = `${name} x ${qty}`;
+            const right = total > 0 ? `${total.toLocaleString()} so'm` : '';
+            const padLen = Math.max(1, 32 - left.length - right.length);
+            bufs.push(Buffer.from(left + ' '.repeat(padLen) + right + '\n', 'utf8'));
+        }
+    }
+
+    bufs.push(Buffer.from('--------------------------------\n', 'utf8'));
+
+    if (job.total !== undefined && job.total !== null) {
+        bufs.push(Buffer.from([ESC, 0x45, 1])); // Bold
+        const totalText = `JAMI: ${Number(job.total).toLocaleString()} so'm`;
+        bufs.push(Buffer.from(totalText + '\n', 'utf8'));
+        bufs.push(Buffer.from([ESC, 0x45, 0])); // Bold off
+    }
+
+    bufs.push(Buffer.from('\n\n\n', 'utf8'));
+    bufs.push(Buffer.from([GS, 0x56, 0x41, 0x03])); // Cut paper
+
+    return Buffer.concat(bufs);
+}
+
+/**
+ * Universal to'g'ridan-to'g'ri chop etish (LAN IP yoki USB Windows Spooler)
+ */
+async function directPrintJob(job) {
+    if (!job) return { success: false, error: "Bo'sh job" };
+
+    let dataBuffer;
+    if (job.rawBase64) {
+        dataBuffer = Buffer.from(job.rawBase64, 'base64');
+    } else {
+        dataBuffer = buildReceiptBuffer(job);
+    }
+
+    // 1. LAN TCP printer (9100)
+    if (job.printerIp) {
+        try {
+            await printOverNetwork(job.printerIp, dataBuffer, job.port || 9100);
+            console.log(`[DIRECT PRINT ✅ LAN] ${job.printerIp}`);
+            return { success: true, method: 'lan' };
+        } catch (e) {
+            console.warn(`[DIRECT PRINT LAN xato]:`, e?.message || e);
+            return { success: false, error: String(e?.message || e) };
+        }
+    }
+
+    // 2. Windows USB / Spooler printer
+    let printerName = job.printerName;
+    if (!printerName) {
+        const printers = await getWindowsPrinters();
+        const def = printers.find(p => p.isDefault) || printers[0];
+        if (def) printerName = def.name;
+    }
+
+    if (printerName) {
+        const tmpFile = join(os.tmpdir(), `eviko_print_${Date.now()}_${Math.floor(Math.random() * 1000)}.bin`);
+        try {
+            await writeFile(tmpFile, dataBuffer);
+            await printViaSpooler(printerName, tmpFile);
+            console.log(`[DIRECT PRINT ✅ USB] "${printerName}"`);
+            return { success: true, method: 'usb' };
+        } catch (e) {
+            console.error(`[DIRECT PRINT USB xato]:`, e?.message || e);
+            return { success: false, error: String(e?.message || e) };
+        } finally {
+            await unlink(tmpFile).catch(() => {});
+        }
+    }
+
+    return { success: false, error: "Printer topilmadi (IP yoki USB printer nomi yo'q)" };
+}
+
 module.exports = {
     getWindowsPrinters,
     printRaw,
@@ -441,4 +570,6 @@ module.exports = {
     discoverAllPrinters,
     discoverUSBPrinters,
     tcpScanSubnet,
+    buildReceiptBuffer,
+    directPrintJob,
 };

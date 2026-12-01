@@ -86,3 +86,21 @@ vercel.json
 *.key
 *.crt
 
+# Android build / Gradle cache
+android/.gradle/
+android/build/
+android/app/build/
+
+# Runtime print queue & local postgres data
+frontend/.print_queue/
+postgres-server/data/
+postgres-server/node_modules/
+
+# Local Windows runner / tunnel config & scratch scripts
+cloudflared-config.yml
+proxy-3000.js
+start-eviko.bat
+scratch_*
+scratch_zips/
+
+

@@ -55,10 +55,13 @@ const translations: Record<Language, Record<string, Record<string, string>>> = {
             users_attendance: "Davomat tarixi", ombor: "Ombor", ombor_qoldiqlar: "Qoldiqlar",
             ombor_kirim: "Kirim", ombor_chiqim: "Chiqim", ombor_kochirish: "Ko'chirish",
             ombor_inventarizatsiya: "Inventarizatsiya", ombor_sjisaniya: "Hisobdan chiqarish",
+            ombor_ishlab_chiqarish: "Ishlab chiqarish (Qozon)",
             attendance: "Davomat", nomenclature: "Nomenklatura", nom_dishes: "Taomlar",
             nom_dish_cats: "Taomlar kategoriyasi", nom_semi: "Yarim tayyor", nom_semi_cats: "Yar. tayyor kategoriyasi",
             nom_raw: "Xomashyo", nom_raw_cats: "Xomashyo kategoriyasi", finance: "Moliya",
             qr_menu: "QR Menyu",
+            feedback: "Fikr va mulohazalar",
+            service: "Zal & Xizmat", rezervatsiya: "Rezervatsiya", yetkazish: "Yetkazib berish", kds: "KDS Oshxona", tv: "TV Ekran",
             fin_cash: "Kassa & P&L", contractors: "Kontragentlar", kont_suppliers: "Yetkazib beruvchilar", kont_clients: "Mijozlar", support: "Tex yordam", billing: "Obuna va Tariflar", printers: "Printerlar"
         },
         dashboard: {
@@ -202,9 +205,13 @@ const translations: Record<Language, Record<string, Record<string, string>>> = {
             users_attendance: "Посещаемость", ombor: "Склад", ombor_qoldiqlar: "Остатки",
             ombor_kirim: "Приход", ombor_chiqim: "Расход", ombor_kochirish: "Перемещение",
             ombor_inventarizatsiya: "Инвентаризация", ombor_sjisaniya: "Списание",
+            ombor_ishlab_chiqarish: "Производство (Казан)",
             attendance: "Посещаемость", nomenclature: "Номенклатура", nom_dishes: "Блюда",
             nom_dish_cats: "Категории блюд", nom_semi: "Полуфабрикаты", nom_semi_cats: "Категории полуфабр.",
             nom_raw: "Сырье", nom_raw_cats: "Категории сырья", finance: "Финансы",
+            qr_menu: "QR Меню",
+            feedback: "Отзывы и мнения",
+            service: "Зал и Сервис", rezervatsiya: "Бронирование", yetkazish: "Доставка", kds: "KDS Кухня", tv: "ТВ Экран",
             fin_cash: "Касса и P&L", contractors: "Контрагенты", kont_suppliers: "Поставщики", kont_clients: "Клиенты", support: "Техподдержка", billing: "Подписка и Тарифы", printers: "Принтеры"
         },
         dashboard: {
@@ -344,10 +351,13 @@ const translations: Record<Language, Record<string, Record<string, string>>> = {
             pharmacy: "Pharmacy", wholesale: "Wholesale", ecommerce: "E-Commerce", settings: "Settings",
             ombor: "Warehouse", ombor_qoldiqlar: "Stock Balances", ombor_kirim: "Inbound",
             ombor_chiqim: "Outbound", ombor_kochirish: "Transfer", ombor_inventarizatsiya: "Inventory Check",
-            ombor_sjisaniya: "Write-off",
+            ombor_sjisaniya: "Write-off", ombor_ishlab_chiqarish: "Production (Batches)",
             attendance: "Attendance", nomenclature: "Nomenclature", nom_dishes: "Dishes",
             nom_dish_cats: "Dish Categories", nom_semi: "Semi-finished", nom_semi_cats: "Semi Cat.",
             nom_raw: "Raw Materials", nom_raw_cats: "Raw Cat.", finance: "Finance",
+            qr_menu: "QR Menu",
+            feedback: "Reviews & Feedback",
+            service: "Floor & Service", rezervatsiya: "Reservations", yetkazish: "Delivery", kds: "KDS Kitchen", tv: "TV Display",
             fin_cash: "Cash & P&L", contractors: "Contractors", kont_suppliers: "Suppliers", kont_clients: "Clients", support: "Support", billing: "Subscription & Tarif", printers: "Printers"
         },
         dashboard: {

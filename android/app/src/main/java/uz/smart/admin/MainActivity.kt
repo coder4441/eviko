@@ -26,7 +26,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var loadingView: FrameLayout
 
     companion object {
-        private const val BASE_URL = "https://smart.e-code.uz"
+        private const val BASE_URL = "https://eviko.uz/mobile/waiter"
+        private const val PREFS_NAME = "waiter_prefs"
+        private const val KEY_SERVER_URL = "key_server_url"
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -105,13 +107,16 @@ class MainActivity : AppCompatActivity() {
 
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val url = request?.url?.toString() ?: return false
-                // Allow navigation within our domain
-                return if (url.startsWith(BASE_URL)) {
+                // Barcha lokal IP (172.x, 192.x, 10.x, localhost) va eviko.uz manzillariga ruxsat
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    try {
+                        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                        prefs.edit().putString(KEY_SERVER_URL, url).apply()
+                    } catch (_: Exception) {}
                     view?.loadUrl(url)
-                    true
-                } else {
-                    false
+                    return true
                 }
+                return false
             }
         }
 
@@ -126,7 +131,9 @@ class MainActivity : AppCompatActivity() {
         offlineView.visibility = View.GONE
         loadingView.visibility = View.VISIBLE
         webView.visibility = View.VISIBLE
-        webView.loadUrl(BASE_URL)
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val targetUrl = prefs.getString(KEY_SERVER_URL, BASE_URL) ?: BASE_URL
+        webView.loadUrl(targetUrl)
     }
 
     private fun showOffline() {
@@ -139,7 +146,10 @@ class MainActivity : AppCompatActivity() {
         val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
         val network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+               caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+               caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+               caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
     override fun onBackPressed() {

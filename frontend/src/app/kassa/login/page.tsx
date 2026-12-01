@@ -2,9 +2,11 @@
 
 import { useState, FormEvent, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { Lock, UtensilsCrossed, User, Loader2, LogOut, ArrowRight, X, CreditCard, ChevronLeft, ImageIcon } from "lucide-react";
+import { Lock, UtensilsCrossed, User, Loader2, LogOut, ArrowRight, X, CreditCard, ChevronLeft, ImageIcon, Power, RefreshCw } from "lucide-react";
 import { useStore } from "@/lib/store";
+import { saveMasterCache, getMasterCache, removeMasterCache } from "@/lib/offlineStorage";
 import LockScreensaver from "@/app/eviko-pos/LockScreensaver";
+import Eviko3DLogo from "@/components/ui/Eviko3DLogo";
 
 interface StaffMember {
     id: string;
@@ -52,6 +54,8 @@ export default function KassirLoginPage() {
     const [customBg, setCustomBg] = useState("");
     const [showBgMenu, setShowBgMenu] = useState(false);
     const [userClickedBack, setUserClickedBack] = useState(false);
+    const [showExitModal, setShowExitModal] = useState(false);
+    const [manualLoggedOut, setManualLoggedOut] = useState(false);
 
     const changeBg = (url: string) => {
         setCustomBg(url);
@@ -72,31 +76,88 @@ export default function KassirLoginPage() {
         if (saved) setCustomBg(saved);
     }, []);
 
+    // Restore cached deviceSession from IndexedDB if not currently in state
+    useEffect(() => {
+        if (!deviceSession && !manualLoggedOut) {
+            getMasterCache<any>("cached_device_auth").then((cached) => {
+                if (cached && cached.session && !manualLoggedOut) {
+                    setDeviceSession(cached.session);
+                }
+            }).catch(() => {});
+        }
+    }, [deviceSession, setDeviceSession, manualLoggedOut]);
+
     // Load staff list
-    const loadStaff = useCallback(async () => {
+    const loadStaff = useCallback(async (activeSess?: any) => {
+        const curSess = activeSess || deviceSession;
+
+        // 1. Dastlab keshda bor bo'lsa darhol ko'rsatish (0ms kutish, ekranda qotib turmasligi uchun)
+        try {
+            const cached = await getMasterCache<StaffMember[]>("staff_list");
+            if (cached && cached.length > 0) {
+                setStaffList(cached);
+            } else if (typeof window !== "undefined" && (window as any).ipcAPI?.getOfflineData) {
+                const diskData = await (window as any).ipcAPI.getOfflineData().catch(() => null);
+                if (diskData && Array.isArray(diskData.staff) && diskData.staff.length > 0) {
+                    setStaffList(diskData.staff);
+                }
+            }
+        } catch {}
+
         setStaffLoading(true);
         try {
-            const res = await fetch("/api/staff");
-            const data = await res.json();
-            const filtered = (data.staff || []).filter((s: StaffMember) =>
-                s.role === "Kassir" || s.role === "Ofitsiant" || s.role === "Oshpaz"
-            );
-            setStaffList(filtered);
-        } catch {
-            setStaffList([]);
+            const headers: Record<string, string> = {};
+            if (curSess?.token) headers["Authorization"] = `Bearer ${curSess.token}`;
+            const query = curSess?.tenantId
+                ? `?tenantId=${encodeURIComponent(curSess.tenantId)}`
+                : (curSess?.shopCode ? `?shopCode=${encodeURIComponent(curSess.shopCode)}` : "");
+
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 2500);
+            const res = await fetch(`/api/staff${query}`, { headers, signal: controller.signal });
+            clearTimeout(timer);
+
+            if (res.ok) {
+                const data = await res.json();
+                const filtered = (data.staff || []).filter((s: StaffMember) =>
+                    s.role === "Kassir" || s.role === "Ofitsiant" || s.role === "Oshpaz"
+                );
+                if (filtered.length > 0) {
+                    setStaffList(filtered);
+                    saveMasterCache("staff_list", filtered).catch(() => {});
+                    if (typeof window !== "undefined" && (window as any).ipcAPI?.syncMasterData) {
+                        (window as any).ipcAPI.syncMasterData({ staff: filtered }).catch(() => {});
+                    }
+                }
+            } else {
+                // Agar server xato bersa, keshdan qayta tekshiramiz
+                const cached = await getMasterCache<StaffMember[]>("staff_list");
+                if (cached && cached.length > 0) {
+                    setStaffList(cached);
+                }
+            }
+        } catch (e) {
+            console.warn("[loadStaff] online fetch failed, using cache fallback", e);
+            try {
+                const cached = await getMasterCache<StaffMember[]>("staff_list");
+                if (cached && cached.length > 0) {
+                    setStaffList(cached);
+                }
+            } catch {}
         } finally {
             setStaffLoading(false);
         }
-    }, []);
+    }, [deviceSession]);
 
     // Open staff list
-    const openStaffList = useCallback(async () => {
+    const openStaffList = useCallback(async (activeSess?: any) => {
+        setUserClickedBack(false);
         setShowStaff(true);
-        await loadStaff();
+        await loadStaff(activeSess);
     }, [loadStaff]);
 
     useEffect(() => {
-        if (typeof window !== "undefined" && window.location.search.includes("lock=1") && deviceSession && !kassirSession && !showStaff && !userClickedBack) {
+        if (typeof window !== "undefined" && deviceSession && !kassirSession && !showStaff && !userClickedBack) {
             openStaffList();
         }
     }, [deviceSession, kassirSession, showStaff, openStaffList, userClickedBack]);
@@ -106,6 +167,28 @@ export default function KassirLoginPage() {
         e.preventDefault();
         setLoading(true);
         setError("");
+
+        const tryOfflineLogin = async () => {
+            try {
+                const cached = await getMasterCache<{ username?: string; session?: any }>("cached_device_auth");
+                if (cached && cached.session) {
+                    const cleanUser = username.trim().toLowerCase();
+                    const cachedUser = (cached.username || "").trim().toLowerCase();
+                    if (!cleanUser || cleanUser === cachedUser) {
+                        setDeviceSession(cached.session);
+                        setManualLoggedOut(false);
+                        setUsername("");
+                        setPassword("");
+                        setUserClickedBack(false);
+                        setShowStaff(true);
+                        await loadStaff(cached.session);
+                        return true;
+                    }
+                }
+            } catch {}
+            return false;
+        };
+
         try {
             const res = await fetch("/api/kassir/login", {
                 method: "POST",
@@ -113,14 +196,32 @@ export default function KassirLoginPage() {
                 body: JSON.stringify({ username, password }),
             });
             const data = await res.json();
-            if (!res.ok) { setError(data.error || "Login yoki parol xato"); return; }
-            setDeviceSession({ ...data.session.user, token: data.session.token, shopCode: data.shopCode, shopType: data.shopType });
-            setUsername(""); setPassword("");
+            if (!res.ok) {
+                if (res.status >= 500) {
+                    const fallbackOk = await tryOfflineLogin();
+                    if (fallbackOk) return;
+                }
+                setError(data.error || "Login yoki parol xato");
+                return;
+            }
+            const sess = { ...data.session.user, token: data.session.token, shopCode: data.shopCode, shopType: data.shopType };
+            setDeviceSession(sess);
+            setManualLoggedOut(false);
+            saveMasterCache("cached_device_auth", { username: username.trim(), session: sess }).catch(() => {});
+            setUsername("");
+            setPassword("");
+            setUserClickedBack(false);
+            setShowStaff(true);
+            await loadStaff(sess);
         } catch (e: unknown) {
+            const fallbackOk = await tryOfflineLogin();
+            if (fallbackOk) return;
             const msg = e instanceof Error ? e.message : "Server bilan ulanishda xato";
             console.error("[kassir-login]", msg);
             setError("Server bilan ulanishda xato!");
-        } finally { setLoading(false); }
+        } finally {
+            setLoading(false);
+        }
     };
 
     // Staff PIN submit
@@ -128,14 +229,56 @@ export default function KassirLoginPage() {
         if (e) e.preventDefault();
         if (!selectedStaff || !pin.trim()) return;
         setPinLoading(true); setPinError(""); setForceConfirm(false);
+
+        const tryOfflinePin = async () => {
+            try {
+                const pins = await getMasterCache<Record<string, string>>("staff_pins") || {};
+                const savedPin = pins[selectedStaff.id];
+                if (savedPin && savedPin === pin.trim()) {
+                    setKassirSession({
+                        id: selectedStaff.id,
+                        name: selectedStaff.name,
+                        role: selectedStaff.role,
+                        branch: selectedStaff.branch,
+                        permissions: ["zal", "delivery", "takeaway"],
+                        token: deviceSession?.token || "OFFLINE_TOKEN",
+                        shopCode: deviceSession?.shopCode || "",
+                        shopType: deviceSession?.shopType || "restaurant",
+                    });
+                    if (selectedStaff.role === "Ofitsiant") {
+                        router.push("/mobile/waiter");
+                    } else {
+                        router.push("/eviko-pos");
+                    }
+                    return true;
+                }
+            } catch {}
+            return false;
+        };
+
         try {
+            const headers: Record<string, string> = { "Content-Type": "application/json" };
+            if (deviceSession?.token) headers["Authorization"] = `Bearer ${deviceSession.token}`;
+
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 2500);
+
             const res = await fetch("/api/auth/staff-pin", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers,
                 body: JSON.stringify({ staffId: selectedStaff.id, password: pin, forceLogout: force }),
+                signal: controller.signal,
             });
+            clearTimeout(timer);
+
             const data = await res.json();
             if (data.success && data.staff) {
+                try {
+                    const pins = await getMasterCache<Record<string, string>>("staff_pins") || {};
+                    pins[selectedStaff.id] = pin.trim();
+                    saveMasterCache("staff_pins", pins).catch(() => {});
+                } catch {}
+
                 setKassirSession({ ...data.staff, token: deviceSession?.token, shopCode: deviceSession?.shopCode, shopType: deviceSession?.shopType });
                 if (data.staff.role === "Ofitsiant") {
                     router.push("/mobile/waiter");
@@ -146,15 +289,121 @@ export default function KassirLoginPage() {
                 setForceConfirm(true);
                 setPinLoading(false);
                 return;
-            } else { setPinError(data.error || "Parol noto'g'ri"); setPin(""); }
-        } catch { setPinError("Tarmoq xatosi"); }
-        finally { setPinLoading(false); }
+            } else {
+                setPinError(data.error || "Parol noto'g'ri");
+                setPin("");
+            }
+        } catch {
+            const ok = await tryOfflinePin();
+            if (!ok) {
+                setPinError("Tarmoq xatosi (Oflayn PIN mos kelmadi)");
+            }
+        } finally {
+            setPinLoading(false);
+        }
     };
 
     const handlePinKey = (key: string) => {
         if (key === "del") setPin(p => p.slice(0, -1));
         else if (key === "C") setPin("");
         else if (pin.length < 12) setPin(p => p + key);
+    };
+
+    const handleDeviceLogout = async () => {
+        setShowExitModal(false);
+        setShowStaff(false);
+        setUserClickedBack(true);
+        setManualLoggedOut(true);
+        setDeviceSession(null);
+        try {
+            await removeMasterCache("cached_device_auth");
+            await saveMasterCache("cached_device_auth", null);
+        } catch (err) {
+            console.warn("Could not clear cached_device_auth", err);
+        }
+    };
+
+    const handleQuitApp = () => {
+        if (typeof window !== "undefined" && (window as any).ipcAPI?.quitApp) {
+            (window as any).ipcAPI.quitApp();
+        } else {
+            try {
+                window.close();
+            } catch {}
+            handleDeviceLogout();
+        }
+    };
+
+    const ExitModal = () => {
+        if (!showExitModal) return null;
+        return (
+            <div
+                className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in"
+                onClick={() => setShowExitModal(false)}
+            >
+                <div
+                    className="w-full max-w-[420px] rounded-3xl p-6 sm:p-8 relative overflow-hidden text-center shadow-2xl border border-white/15"
+                    style={{
+                        background: "linear-gradient(145deg, rgba(15,23,42,0.98) 0%, rgba(10,15,30,0.99) 100%)",
+                        boxShadow: "0 25px 60px -15px rgba(0,0,0,0.8), 0 0 50px rgba(239,68,68,0.2)",
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                >
+                    <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-red-500/60 to-transparent" />
+
+                    <button
+                        type="button"
+                        onClick={() => setShowExitModal(false)}
+                        className="absolute top-4 right-4 w-9 h-9 rounded-full flex items-center justify-center text-white/40 hover:text-white bg-white/5 hover:bg-white/10 transition-all border border-white/10"
+                    >
+                        <X size={18} />
+                    </button>
+
+                    <div className="w-16 h-16 rounded-2xl mx-auto mb-4 flex items-center justify-center bg-red-500/15 border border-red-500/30 text-red-400">
+                        <Power size={30} />
+                    </div>
+
+                    <h3 className="text-2xl font-black text-white tracking-tight mb-2">
+                        Tizimdan chiqish
+                    </h3>
+                    <p className="text-white/50 text-sm mb-6 leading-relaxed">
+                        Harakat turini tanlang: POS dasturini to'liq yopish yoki apparat hisobidan chiqish.
+                    </p>
+
+                    <div className="flex flex-col gap-3">
+                        <button
+                            type="button"
+                            onClick={handleQuitApp}
+                            className="w-full py-4 px-5 rounded-2xl font-bold text-white text-[15px] flex items-center justify-center gap-3 transition-all active:scale-[0.98] shadow-lg group relative overflow-hidden cursor-pointer"
+                            style={{
+                                background: "linear-gradient(135deg, #ef4444 0%, #dc2626 100%)",
+                                boxShadow: "0 8px 24px rgba(239,68,68,0.35)",
+                            }}
+                        >
+                            <Power size={18} className="group-hover:rotate-12 transition-transform" />
+                            <span>Dasturdan chiqish (Ilovani yopish)</span>
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={handleDeviceLogout}
+                            className="w-full py-3.5 px-5 rounded-2xl font-bold text-white/85 hover:text-white text-[14px] flex items-center justify-center gap-3 transition-all active:scale-[0.98] bg-white/10 hover:bg-white/15 border border-white/15 cursor-pointer"
+                        >
+                            <RefreshCw size={17} />
+                            <span>Apparatdan chiqish (Kassani almashtirish)</span>
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={() => setShowExitModal(false)}
+                            className="w-full py-3 rounded-2xl font-semibold text-white/40 hover:text-white/70 text-sm transition-all hover:bg-white/5 cursor-pointer"
+                        >
+                            Bekor qilish
+                        </button>
+                    </div>
+                </div>
+            </div>
+        );
     };
 
     // ─── BACKGROUND ───────────────────────────────────────────────────────────
@@ -260,12 +509,23 @@ export default function KassirLoginPage() {
         return (
             <div className="h-screen flex items-center justify-center relative overflow-hidden">
                 {BG}
+                {/* Top right quit button */}
+                <div className="absolute top-6 right-6 z-20">
+                    <button
+                        type="button"
+                        onClick={handleQuitApp}
+                        className="flex items-center gap-2 px-4 py-2 rounded-full bg-white/5 text-white/40 hover:text-white/80 hover:bg-white/10 transition-all border border-white/10 text-xs font-bold uppercase tracking-widest backdrop-blur-md shadow-lg cursor-pointer"
+                        title="Dasturdan chiqish"
+                    >
+                        <Power size={14} className="text-red-400" /> Chiqish
+                    </button>
+                </div>
                 <div className="relative z-10 w-full max-w-md mx-4 animate-fade-in">
                     <div className="text-center mb-8">
-                        <div className="mx-auto mb-2 relative flex justify-center">
-                            <img src="/eviko-logo-white.svg" alt="EVIKO" className="w-[300px] object-contain drop-shadow-2xl" />
+                        <div className="mx-auto mb-3 relative flex justify-center">
+                            <Eviko3DLogo size="lg" variant="dark" href="" />
                         </div>
-                        <p className="text-white/50 text-sm mt-1 font-medium tracking-widest uppercase">Qurilma Avtorizatsiyasi</p>
+                        <p className="text-white/50 text-xs mt-2 font-medium tracking-widest uppercase">Qurilma Avtorizatsiyasi</p>
                     </div>
 
                     <div className="rounded-3xl overflow-hidden" style={{
@@ -383,19 +643,14 @@ export default function KassirLoginPage() {
                             style={{ background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.15)", color: "rgba(255,255,255,0.7)" }}>
                             <ChevronLeft size={14} /> Ortga
                         </button>
-                        <div className="flex items-center gap-2">
-                            <UtensilsCrossed size={18} className="text-amber-400" />
-                            <span className="text-white font-bold text-sm">EVIKO</span>
-                            <span className="text-white/30 text-xs">•</span>
-                            <span className="text-white/50 text-xs">{deviceSession.branch}</span>
-                        </div>
+                        <Eviko3DLogo size="xs" variant="dark" href="" />
                     </div>
                     <div className="flex items-center gap-3">
                         <span className="text-white/25 text-sm font-mono">
                             {new Date().toLocaleTimeString("uz-UZ", { hour: "2-digit", minute: "2-digit" })}
                         </span>
-                        <button onClick={() => { setDeviceSession(null); setShowStaff(false); }}
-                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold"
+                        <button onClick={() => setShowExitModal(true)}
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer active:scale-95 transition-all"
                             style={{ background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.2)", color: "rgba(248,113,113,0.9)" }}>
                             <LogOut size={13} /> Chiqish
                         </button>
@@ -542,6 +797,7 @@ export default function KassirLoginPage() {
                     </div>
                 )}
                 <BgPicker />
+                <ExitModal />
             </div>
         );
     }
@@ -550,12 +806,13 @@ export default function KassirLoginPage() {
     return (
         <div className="h-screen flex flex-col items-center justify-center relative overflow-hidden">
             <LockScreensaver onUnlock={openStaffList} />
-            <button onClick={() => setDeviceSession(null)}
-                className="absolute top-6 right-6 z-[3001] flex items-center gap-2 px-4 py-2 rounded-full bg-white/5 text-white/40 hover:text-white/80 hover:bg-white/10 transition-all border border-white/10 text-xs font-bold uppercase tracking-widest backdrop-blur-md shadow-lg"
-                title="Apparatdan chiqish"
+            <button onClick={() => setShowExitModal(true)}
+                className="absolute top-6 right-6 z-[3001] flex items-center gap-2 px-4 py-2 rounded-full bg-white/5 text-white/40 hover:text-white/80 hover:bg-white/10 transition-all border border-white/10 text-xs font-bold uppercase tracking-widest backdrop-blur-md shadow-lg cursor-pointer active:scale-95"
+                title="Tizimdan chiqish"
             >
                 <LogOut size={15} /> Chiqish
             </button>
+            <ExitModal />
         </div>
     );
 }

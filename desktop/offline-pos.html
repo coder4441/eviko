@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EVIKO POS — Offline Rejim</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+        body { background: #0b1329; color: #f8fafc; height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
+
+        /* Top Header */
+        header {
+            height: 60px; background: #0f172a; border-bottom: 1px solid #1e293b;
+            display: flex; align-items: center; justify-content: space-between; padding: 0 16px;
+        }
+        .logo-box { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 900; }
+        .logo-box span:first-child { color: #ffffff; }
+        .logo-box span:last-child { color: #38bdf8; }
+        .badge-offline {
+            background: rgba(245, 158, 11, 0.15); border: 1px solid rgba(245, 158, 11, 0.4);
+            color: #fbbf24; font-size: 11px; font-weight: 800; padding: 4px 10px; border-radius: 999px;
+            display: flex; align-items: center; gap: 6px; letter-spacing: 0.5px;
+        }
+        .dot-pulse { width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; animation: pulse 1.5s infinite; }
+        @keyframes pulse { 0% { opacity: 0.4; } 50% { opacity: 1; transform: scale(1.1); } 100% { opacity: 0.4; } }
+
+        .btn-reconnect {
+            background: #2563eb; color: #fff; border: none; border-radius: 8px; padding: 8px 14px;
+            font-size: 12px; font-weight: 700; cursor: pointer; display: flex; align-items: center; gap: 6px;
+            transition: all 0.2s;
+        }
+        .btn-reconnect:hover { background: #1d4ed8; }
+        .header-actions { display: flex; align-items: center; gap: 12px; }
+        .clock { font-size: 13px; font-weight: 700; color: #94a3b8; }
+
+        /* Main Workspace */
+        .workspace { flex: 1; display: flex; overflow: hidden; }
+
+        /* Left/Center: Menu & Catalog */
+        .catalog { flex: 1; display: flex; flex-direction: column; padding: 14px; overflow: hidden; }
+        .search-bar { margin-bottom: 12px; }
+        .search-bar input {
+            width: 100%; background: #1e293b; border: 1px solid #334155; color: #fff;
+            padding: 10px 16px; border-radius: 999px; font-size: 14px; outline: none;
+        }
+        .search-bar input:focus { border-color: #38bdf8; }
+        
+        .cat-scroll { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 12px; flex-shrink: 0; }
+        .cat-pill {
+            background: #1e293b; color: #94a3b8; border: 1px solid #334155; padding: 6px 16px;
+            border-radius: 999px; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap;
+            transition: all 0.15s;
+        }
+        .cat-pill.active, .cat-pill:hover { background: #0284c7; color: #fff; border-color: #0284c7; }
+
+        .dish-grid {
+            flex: 1; overflow-y: auto; display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+            gap: 10px; align-content: start;
+        }
+        .dish-card {
+            background: #1e293b; border: 1px solid #334155; border-radius: 14px;
+            padding: 10px; display: flex; flex-direction: column; justify-content: space-between;
+            cursor: pointer; transition: transform 0.1s, border-color 0.2s; min-height: 105px;
+        }
+        .dish-card:hover { border-color: #38bdf8; transform: translateY(-2px); }
+        .dish-card:active { transform: scale(0.97); }
+        .dish-name { font-size: 13px; font-weight: 700; color: #f1f5f9; line-height: 1.25; margin-bottom: 6px; }
+        .dish-price { font-size: 13px; font-weight: 800; color: #38bdf8; }
+        .dish-cat { font-size: 10px; color: #64748b; margin-top: 2px; }
+
+        /* Right Sidebar: Cart */
+        .cart-panel {
+            width: 380px; background: #0f172a; border-left: 1px solid #1e293b;
+            display: flex; flex-direction: column; overflow: hidden;
+        }
+        .table-selector-box { padding: 12px 16px; border-bottom: 1px solid #1e293b; }
+        .table-selector-box select {
+            width: 100%; background: #1e293b; color: #fff; border: 1px solid #334155;
+            padding: 8px 12px; border-radius: 8px; font-size: 13px; font-weight: 700; outline: none;
+        }
+        .cart-items { flex: 1; overflow-y: auto; padding: 12px 16px; }
+        .cart-item {
+            background: #1e293b; border-radius: 10px; padding: 10px; margin-bottom: 8px;
+            display: flex; justify-content: space-between; align-items: center;
+        }
+        .ci-info { flex: 1; min-width: 0; padding-right: 8px; }
+        .ci-name { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .ci-price { font-size: 12px; color: #94a3b8; }
+        .ci-qty-box { display: flex; align-items: center; gap: 6px; }
+        .btn-qty {
+            width: 28px; height: 28px; border-radius: 6px; border: none; background: #334155;
+            color: #fff; font-size: 16px; font-weight: bold; cursor: pointer; display: flex;
+            align-items: center; justify-content: center;
+        }
+        .btn-qty:hover { background: #475569; }
+        .ci-qty { font-size: 14px; font-weight: 800; min-width: 20px; text-align: center; }
+
+        .cart-footer { padding: 16px; border-top: 1px solid #1e293b; background: #0f172a; }
+        .cf-row { display: flex; justify-content: space-between; font-size: 13px; color: #94a3b8; margin-bottom: 6px; }
+        .cf-total { display: flex; justify-content: space-between; font-size: 18px; font-weight: 900; color: #fff; margin-bottom: 12px; }
+        .btn-pay {
+            width: 100%; background: #10b981; color: #fff; border: none; border-radius: 12px;
+            padding: 14px; font-size: 15px; font-weight: 800; cursor: pointer; transition: background 0.15s;
+        }
+        .btn-pay:hover { background: #059669; }
+        .btn-pay:disabled { background: #334155; color: #64748b; cursor: not-allowed; }
+
+        /* Modal */
+        .modal-overlay {
+            position: fixed; inset: 0; background: rgba(0,0,0,0.7); backdrop-filter: blur(4px);
+            display: none; align-items: center; justify-content: center; z-index: 50;
+        }
+        .modal {
+            background: #1e293b; border-radius: 16px; width: 400px; padding: 20px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.5); border: 1px solid #334155;
+        }
+        .modal h2 { font-size: 18px; margin-bottom: 16px; }
+        .pay-methods { display: flex; gap: 8px; margin-bottom: 16px; }
+        .pm-btn {
+            flex: 1; padding: 12px; border-radius: 10px; border: 1px solid #334155;
+            background: #0f172a; color: #94a3b8; font-weight: 700; cursor: pointer; text-align: center;
+        }
+        .pm-btn.active { background: #0284c7; color: #fff; border-color: #0284c7; }
+        .input-group { margin-bottom: 12px; }
+        .input-group label { display: block; font-size: 12px; color: #94a3b8; margin-bottom: 4px; }
+        .input-group input {
+            width: 100%; background: #0f172a; border: 1px solid #334155; color: #fff;
+            padding: 10px; border-radius: 8px; font-size: 15px; font-weight: 700; outline: none;
+        }
+        .modal-actions { display: flex; gap: 8px; margin-top: 16px; }
+        .btn-cancel { flex: 1; background: #334155; color: #fff; border: none; padding: 12px; border-radius: 8px; font-weight: 700; cursor: pointer; }
+        .btn-confirm { flex: 2; background: #10b981; color: #fff; border: none; padding: 12px; border-radius: 8px; font-weight: 800; cursor: pointer; }
+
+        /* Notification Toast */
+        .toast {
+            position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+            background: #10b981; color: #fff; padding: 10px 20px; border-radius: 999px;
+            font-size: 13px; font-weight: 700; box-shadow: 0 10px 25px rgba(0,0,0,0.4);
+            display: none; z-index: 100;
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <div class="logo-box">
+            <span>EVIKO</span><span>POS</span>
+        </div>
+        <div class="badge-offline">
+            <span class="dot-pulse"></span>
+            <span>OFFLINE REJIM (Lokal Kassa)</span>
+        </div>
+        <div class="header-actions">
+            <span id="saved-orders-badge" style="font-size: 11px; font-weight: 700; color: #fbbf24;">0 ta chek navbatda</span>
+            <button class="btn-reconnect" style="background: #334155;" onclick="openPrinterModal()">
+                <span>🖨️</span> Printer sozlamasi
+            </button>
+            <button class="btn-reconnect" onclick="checkAndReconnect()">
+                <span>🔄</span> Internetni tekshirish
+            </button>
+            <span class="clock" id="clock-txt">12:00:00</span>
+        </div>
+    </header>
+
+    <div class="workspace">
+        <!-- Catalog -->
+        <div class="catalog">
+            <div class="search-bar">
+                <input type="text" id="search-input" placeholder="Taom yoki mahsulot qidirish..." oninput="filterDishes()">
+            </div>
+            <div class="cat-scroll" id="cat-list">
+                <button class="cat-pill active" onclick="setCategory('all')">Barchasi</button>
+            </div>
+            <div class="dish-grid" id="dish-grid"></div>
+        </div>
+
+        <!-- Cart Sidebar -->
+        <div class="cart-panel">
+            <div class="table-selector-box">
+                <select id="table-select"></select>
+            </div>
+            <div class="cart-items" id="cart-items">
+                <div style="text-align:center; padding: 40px 0; color: #64748b; font-size: 13px;">
+                    Savatcha bo'sh
+                </div>
+            </div>
+            <div class="cart-footer">
+                <div class="cf-row">
+                    <span>Xizmat (10%):</span>
+                    <span id="service-fee">0 so'm</span>
+                </div>
+                <div class="cf-total">
+                    <span>JAMI:</span>
+                    <span id="total-amount">0 so'm</span>
+                </div>
+                <button class="btn-pay" id="btn-pay" onclick="openPayModal()" disabled>To'lov qilish</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Pay Modal -->
+    <div class="modal-overlay" id="pay-modal">
+        <div class="modal">
+            <h2>To'lovni qabul qilish</h2>
+            <div class="pay-methods">
+                <button class="pm-btn active" id="pm-cash" onclick="setPayMethod('cash')">Naqd pul</button>
+                <button class="pm-btn" id="pm-card" onclick="setPayMethod('card')">Plastik karta</button>
+            </div>
+            <div class="input-group">
+                <label>To'lanadigan summa:</label>
+                <input type="text" id="pay-grand-total" readonly style="color: #38bdf8;">
+            </div>
+            <div class="input-group" id="cash-input-group">
+                <label>Mijoz bergan pul:</label>
+                <input type="number" id="cash-given" placeholder="0" oninput="calcChange()">
+            </div>
+            <div class="input-group" id="change-group" style="display:none;">
+                <label>Qaytim:</label>
+                <input type="text" id="cash-change" readonly style="color: #10b981;">
+            </div>
+            <div class="modal-actions">
+                <button class="btn-cancel" onclick="closePayModal()">Bekor qilish</button>
+                <button class="btn-confirm" onclick="confirmPaymentAndPrint()">To'lov & Chek chiqarish</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Printer Settings Modal -->
+    <div class="modal-overlay" id="printer-modal">
+        <div class="modal" style="width: 440px;">
+            <h2>🖨️ Printer sozlamalari (Ethernet / LAN)</h2>
+            <div class="input-group">
+                <label>Oshxona Printeri IP (Ethernet port 9100):</label>
+                <input type="text" id="cfg-kitchen-ip" placeholder="Masalan: 192.168.1.200">
+            </div>
+            <div class="input-group">
+                <label>Kassa Printeri IP yoki USB nomi (ixtiyoriy):</label>
+                <input type="text" id="cfg-cashier-ip" placeholder="Bo'sh qoldirilsa asosiy printer ishlatiladi">
+            </div>
+            <div class="modal-actions" style="margin-top: 20px;">
+                <button class="btn-cancel" onclick="closePrinterModal()">Yopish</button>
+                <button class="btn-reconnect" style="background:#0284c7;" onclick="testKitchenPrint()">Test Oshxona Cheki</button>
+                <button class="btn-confirm" onclick="savePrinterSettings()">Saqlash</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+    <script>
+        // ─── Default Data if no prior sync ──────────────────────────────────────────
+        const DEFAULT_DATA = {
+            shopName: "EVIKO POS",
+            categories: [
+                { id: "1", name: "Milliy taomlar" },
+                { id: "2", name: "Kaboblar" },
+                { id: "3", name: "Salatlar" },
+                { id: "4", name: "Ichimliklar" },
+                { id: "5", name: "Fast Food" },
+            ],
+            items: [
+                { id: "p1", name: "Osh (Palov) 1 pors", price: 35000, categoryId: "1", unit: "pors" },
+                { id: "p2", name: "Manti (5 dona)", price: 30000, categoryId: "1", unit: "pors" },
+                { id: "p3", name: "Lag'mon", price: 32000, categoryId: "1", unit: "pors" },
+                { id: "p4", name: "Sho'rva", price: 28000, categoryId: "1", unit: "pors" },
+                { id: "p5", name: "Qo'y go'shti kabob", price: 22000, categoryId: "2", unit: "six" },
+                { id: "p6", name: "Lula kabob", price: 18000, categoryId: "2", unit: "six" },
+                { id: "p7", name: "Tovuq kabob", price: 18000, categoryId: "2", unit: "six" },
+                { id: "p8", name: "Achichuk salat", price: 12000, categoryId: "3", unit: "pors" },
+                { id: "p9", name: "Fransuzcha salat", price: 22000, categoryId: "3", unit: "pors" },
+                { id: "p10", name: "Yashil choy (choynak)", price: 5000, categoryId: "4", unit: "dona" },
+                { id: "p11", name: "Qora choy (choynak)", price: 5000, categoryId: "4", unit: "dona" },
+                { id: "p12", name: "Coca Cola 1.5L", price: 16000, categoryId: "4", unit: "dona" },
+                { id: "p13", name: "Lavash Standart", price: 28000, categoryId: "5", unit: "dona" },
+                { id: "p14", name: "Gamburger", price: 24000, categoryId: "5", unit: "dona" },
+            ],
+            tables: [
+                { id: "t1", name: "1-stol", zone: "Asosiy Zal" },
+                { id: "t2", name: "2-stol", zone: "Asosiy Zal" },
+                { id: "t3", name: "3-stol", zone: "Asosiy Zal" },
+                { id: "t4", name: "4-stol", zone: "Asosiy Zal" },
+                { id: "t5", name: "5-stol", zone: "Asosiy Zal" },
+                { id: "t6", name: "6-stol", zone: "Terassa" },
+                { id: "t7", name: "7-stol", zone: "Terassa" },
+                { id: "t8", name: "VIP 1", zone: "VIP Xona" },
+                { id: "t9", name: "VIP 2", zone: "VIP Xona" },
+                { id: "t0", name: "Olib ketish (Saboy)", zone: "Kassa" },
+            ],
+            printers: [],
+        };
+
+        let appData = { ...DEFAULT_DATA };
+        let activeCat = "all";
+        let cart = [];
+        let payMethod = "cash";
+
+        // Clock
+        setInterval(() => {
+            const now = new Date();
+            document.getElementById('clock-txt').innerText = now.toLocaleTimeString('uz-UZ');
+        }, 1000);
+
+        // Load offline data from IPC or local storage
+        async function init() {
+            try {
+                if (window.ipcAPI && window.ipcAPI.getOfflineData) {
+                    const saved = await window.ipcAPI.getOfflineData();
+                    if (saved && saved.items && saved.items.length > 0) {
+                        appData = saved;
+                    }
+                }
+            } catch (e) {
+                console.warn("Lokal ma'lumot yuklash:", e);
+            }
+
+            renderCategories();
+            renderDishes();
+            renderTables();
+            updateQueueCount();
+        }
+
+        function renderCategories() {
+            const list = document.getElementById('cat-list');
+            list.innerHTML = `<button class="cat-pill ${activeCat === 'all' ? 'active' : ''}" onclick="setCategory('all')">Barchasi</button>`;
+            (appData.categories || []).forEach(c => {
+                const btn = document.createElement('button');
+                btn.className = `cat-pill ${activeCat === c.id ? 'active' : ''}`;
+                btn.innerText = c.name;
+                btn.onclick = () => setCategory(c.id);
+                list.appendChild(btn);
+            });
+        }
+
+        function setCategory(catId) {
+            activeCat = catId;
+            renderCategories();
+            renderDishes();
+        }
+
+        function renderDishes() {
+            const grid = document.getElementById('dish-grid');
+            const q = (document.getElementById('search-input').value || "").toLowerCase();
+            grid.innerHTML = "";
+
+            const items = (appData.items || []).filter(item => {
+                const matchCat = activeCat === 'all' || item.categoryId === activeCat || item.category === activeCat;
+                const matchSearch = !q || item.name.toLowerCase().includes(q);
+                return matchCat && matchSearch;
+            });
+
+            if (items.length === 0) {
+                grid.innerHTML = `<div style="grid-column: 1/-1; text-align:center; padding: 40px; color:#64748b;">Taom topilmadi</div>`;
+                return;
+            }
+
+            items.forEach(it => {
+                const card = document.createElement('div');
+                card.className = "dish-card";
+                card.onclick = () => addToCart(it);
+                card.innerHTML = `
+                    <div>
+                        <div class="dish-name">${it.name}</div>
+                        <div class="dish-cat">${it.unit || 'dona'}</div>
+                    </div>
+                    <div class="dish-price">${Number(it.price).toLocaleString()} so'm</div>
+                `;
+                grid.appendChild(card);
+            });
+        }
+
+        function filterDishes() {
+            renderDishes();
+        }
+
+        function renderTables() {
+            const sel = document.getElementById('table-select');
+            sel.innerHTML = "";
+            (appData.tables || []).forEach(t => {
+                const opt = document.createElement('option');
+                opt.value = t.id;
+                opt.innerText = `${t.name} (${t.zone || 'Zal'})`;
+                sel.appendChild(opt);
+            });
+        }
+
+        // Cart Actions
+        function addToCart(item) {
+            const exist = cart.find(c => c.id === item.id);
+            if (exist) {
+                exist.qty += 1;
+            } else {
+                cart.push({ id: item.id, name: item.name, price: Number(item.price), qty: 1, printerIp: item.printerIp });
+            }
+            renderCart();
+        }
+
+        function changeQty(id, delta) {
+            const exist = cart.find(c => c.id === id);
+            if (!exist) return;
+            exist.qty += delta;
+            if (exist.qty <= 0) {
+                cart = cart.filter(c => c.id !== id);
+            }
+            renderCart();
+        }
+
+        function renderCart() {
+            const container = document.getElementById('cart-items');
+            if (cart.length === 0) {
+                container.innerHTML = `<div style="text-align:center; padding: 40px 0; color: #64748b; font-size: 13px;">Savatcha bo'sh</div>`;
+                document.getElementById('service-fee').innerText = "0 so'm";
+                document.getElementById('total-amount').innerText = "0 so'm";
+                document.getElementById('btn-pay').disabled = true;
+                return;
+            }
+
+            container.innerHTML = "";
+            let subtotal = 0;
+            cart.forEach(c => {
+                subtotal += c.price * c.qty;
+                const row = document.createElement('div');
+                row.className = "cart-item";
+                row.innerHTML = `
+                    <div class="ci-info">
+                        <div class="ci-name">${c.name}</div>
+                        <div class="ci-price">${c.price.toLocaleString()} so'm</div>
+                    </div>
+                    <div class="ci-qty-box">
+                        <button class="btn-qty" onclick="changeQty('${c.id}', -1)">-</button>
+                        <span class="ci-qty">${c.qty}</span>
+                        <button class="btn-qty" onclick="changeQty('${c.id}', 1)">+</button>
+                    </div>
+                `;
+                container.appendChild(row);
+            });
+
+            const svcFee = Math.round(subtotal * 0.1);
+            const grandTotal = subtotal + svcFee;
+
+            document.getElementById('service-fee').innerText = `${svcFee.toLocaleString()} so'm`;
+            document.getElementById('total-amount').innerText = `${grandTotal.toLocaleString()} so'm`;
+            document.getElementById('btn-pay').disabled = false;
+        }
+
+        // Modal
+        function openPayModal() {
+            if (cart.length === 0) return;
+            const subtotal = cart.reduce((s, c) => s + c.price * c.qty, 0);
+            const grand = subtotal + Math.round(subtotal * 0.1);
+            document.getElementById('pay-grand-total').value = `${grand.toLocaleString()} so'm`;
+            document.getElementById('cash-given').value = "";
+            document.getElementById('change-group').style.display = "none";
+            document.getElementById('pay-modal').style.display = "flex";
+        }
+
+        function closePayModal() {
+            document.getElementById('pay-modal').style.display = "none";
+        }
+
+        function setPayMethod(m) {
+            payMethod = m;
+            document.getElementById('pm-cash').className = `pm-btn ${m === 'cash' ? 'active' : ''}`;
+            document.getElementById('pm-card').className = `pm-btn ${m === 'card' ? 'active' : ''}`;
+            document.getElementById('cash-input-group').style.display = m === 'cash' ? 'block' : 'none';
+            document.getElementById('change-group').style.display = 'none';
+        }
+
+        function calcChange() {
+            const subtotal = cart.reduce((s, c) => s + c.price * c.qty, 0);
+            const grand = subtotal + Math.round(subtotal * 0.1);
+            const given = Number(document.getElementById('cash-given').value || 0);
+            const chg = given - grand;
+            const chgBox = document.getElementById('change-group');
+            if (given > 0) {
+                chgBox.style.display = "block";
+                document.getElementById('cash-change').value = chg >= 0 ? `${chg.toLocaleString()} so'm` : "Yetarli emas";
+            } else {
+                chgBox.style.display = "none";
+            }
+        }
+
+        async function confirmPaymentAndPrint() {
+            const tSelect = document.getElementById('table-select');
+            const tableName = tSelect.options[tSelect.selectedIndex]?.text || "Kassa";
+            const tableId = tSelect.value;
+            const subtotal = cart.reduce((s, c) => s + c.price * c.qty, 0);
+            const grand = subtotal + Math.round(subtotal * 0.1);
+
+            const order = {
+                id: `OFF-${Date.now()}-${Math.floor(Math.random() * 9000 + 1000)}`,
+                tableId,
+                tableName,
+                items: cart,
+                total: subtotal,
+                serviceFee: 0.1,
+                paymentMethod: payMethod,
+                createdAt: new Date().toISOString(),
+                waiterName: "Offline Kassir",
+            };
+
+            // 1. Lokal saqlash (offline buyurtma)
+            if (window.ipcAPI && window.ipcAPI.saveOfflineOrder) {
+                await window.ipcAPI.saveOfflineOrder(order);
+            }
+
+            // 2. Oshxona Ethernet Printeriga chek (Ethernet port 9100 orqali to'g'ridan-to'g'ri)
+            const kitchenIp = localStorage.getItem('eviko_kitchen_ip')
+                || (appData.printers || []).find(p => p.role === 'kitchen' && p.ipAddress)?.ipAddress
+                || (appData.items || []).find(it => it.printerIp)?.printerIp;
+
+            if (kitchenIp && window.ipcAPI && window.ipcAPI.directPrint) {
+                window.ipcAPI.directPrint({
+                    printerIp: kitchenIp,
+                    port: 9100,
+                    receiptType: "kitchen",
+                    tableName,
+                    items: cart,
+                    total: grand,
+                    shopName: appData.shopName || "EVIKO POS",
+                }).catch(e => console.warn("[Kitchen Print]", e));
+            }
+
+            // 3. Kassa printeriga Mijoz cheki
+            const cashierIp = localStorage.getItem('eviko_cashier_ip')
+                || (appData.printers || []).find(p => p.role === 'cashier' && p.ipAddress)?.ipAddress;
+
+            if (window.ipcAPI && window.ipcAPI.directPrint) {
+                window.ipcAPI.directPrint({
+                    printerIp: cashierIp || null,
+                    port: 9100,
+                    receiptType: "client",
+                    tableName,
+                    items: cart,
+                    total: grand,
+                    shopName: appData.shopName || "EVIKO POS",
+                }).catch(e => console.warn("[Client Print]", e));
+            }
+
+            closePayModal();
+            cart = [];
+            renderCart();
+            showToast("Chek chiqarildi va offline saqlandi ✅");
+            updateQueueCount();
+        }
+
+        function openPrinterModal() {
+            document.getElementById('cfg-kitchen-ip').value = localStorage.getItem('eviko_kitchen_ip') 
+                || (appData.printers || []).find(p => p.role === 'kitchen' && p.ipAddress)?.ipAddress || "";
+            document.getElementById('cfg-cashier-ip').value = localStorage.getItem('eviko_cashier_ip') 
+                || (appData.printers || []).find(p => p.role === 'cashier' && p.ipAddress)?.ipAddress || "";
+            document.getElementById('printer-modal').style.display = "flex";
+        }
+
+        function closePrinterModal() {
+            document.getElementById('printer-modal').style.display = "none";
+        }
+
+        function savePrinterSettings() {
+            const kIp = document.getElementById('cfg-kitchen-ip').value.trim();
+            const cIp = document.getElementById('cfg-cashier-ip').value.trim();
+            if (kIp) localStorage.setItem('eviko_kitchen_ip', kIp);
+            else localStorage.removeItem('eviko_kitchen_ip');
+            if (cIp) localStorage.setItem('eviko_cashier_ip', cIp);
+            else localStorage.removeItem('eviko_cashier_ip');
+            closePrinterModal();
+            showToast("Printer sozlamalari saqlandi ✅");
+        }
+
+        async function testKitchenPrint() {
+            const kIp = document.getElementById('cfg-kitchen-ip').value.trim() 
+                || (appData.printers || []).find(p => p.role === 'kitchen' && p.ipAddress)?.ipAddress;
+            if (!kIp) {
+                alert("Iltimos, Oshxona printeri IP manzilini kiriting (masalan: 192.168.1.200)");
+                return;
+            }
+            showToast(`Oshxona printeriga (${kIp}:9100) test yuborilmoqda...`);
+            if (window.ipcAPI && window.ipcAPI.directPrint) {
+                try {
+                    const res = await window.ipcAPI.directPrint({
+                        printerIp: kIp,
+                        port: 9100,
+                        receiptType: "kitchen",
+                        tableName: "TEST OSHXONA",
+                        items: [{ name: "Test Taom (Oshxona)", qty: 1, price: 0 }],
+                        total: 0,
+                        shopName: "EVIKO POS TEST",
+                    });
+                    if (res && res.success) {
+                        showToast("Oshxona printeriga test cheki muvaffaqiyatli chiqdi! ✅");
+                    } else {
+                        alert("Chop etishda xatolik: " + (res?.error || "Printerga ulanib bo'lmadi. IP va Wi-Fi/kabelni tekshiring."));
+                    }
+                } catch (e) {
+                    alert("Xatolik: " + (e?.message || String(e)));
+                }
+            }
+        }
+
+        async function updateQueueCount() {
+            if (window.ipcAPI && window.ipcAPI.getOfflineOrders) {
+                const orders = await window.ipcAPI.getOfflineOrders();
+                document.getElementById('saved-orders-badge').innerText = `${orders.length} ta chek navbatda`;
+            }
+        }
+
+        function showToast(msg) {
+            const t = document.getElementById('toast');
+            t.innerText = msg;
+            t.style.display = "block";
+            setTimeout(() => { t.style.display = "none"; }, 3000);
+        }
+
+        // Reconnect Checker
+        async function checkAndReconnect() {
+            showToast("Internet aloqasi tekshirilmoqda...");
+            if (window.ipcAPI && window.ipcAPI.checkOnline) {
+                const online = await window.ipcAPI.checkOnline();
+                if (online) {
+                    showToast("Internet mavjud! Cheklar sinxronlanmoqda...");
+                    // Sinxronlash
+                    if (window.ipcAPI.getOfflineOrders && window.ipcAPI.clearOfflineOrders) {
+                        const orders = await window.ipcAPI.getOfflineOrders();
+                        if (orders && orders.length > 0) {
+                            try {
+                                await fetch('https://eviko.uz/api/eviko/pos/sync-offline', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ orders }),
+                                });
+                                await window.ipcAPI.clearOfflineOrders();
+                            } catch (_) {}
+                        }
+                    }
+                    if (window.ipcAPI.switchToOnline) {
+                        window.ipcAPI.switchToOnline();
+                    } else if (window.ipcAPI.reloadApp) {
+                        window.ipcAPI.reloadApp();
+                    }
+                } else {
+                    showToast("Internet hali ulanmagan. Offline rejimda davom eting.");
+                }
+            }
+        }
+
+        // Avtomatik har 6 soniyada internetni tekshirish
+        setInterval(() => {
+            if (window.ipcAPI && window.ipcAPI.checkOnline) {
+                window.ipcAPI.checkOnline().then(online => {
+                    if (online) {
+                        checkAndReconnect();
+                    }
+                }).catch(() => {});
+            }
+        }, 6000);
+
+        init();
+    </script>
+</body>
+</html>

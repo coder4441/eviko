@@ -19,6 +19,7 @@ import { TenantsManager } from "@/components/super-admin/TenantsManager";
 import { PlatformUsersManager } from "@/components/super-admin/PlatformUsersManager";
 import { BillingDashboard } from "@/components/super-admin/BillingDashboard";
 import { SettingsManager } from "@/components/super-admin/SettingsManager";
+import Eviko3DLogo from "@/components/ui/Eviko3DLogo";
 
 /* ─── Constants ─────────────────────────────────────────────────────── */
 const PLANS = {
@@ -428,13 +429,8 @@ export default function SuperAdminPage() {
             <aside className={`w-64 shrink-0 flex flex-col gap-2 border-r border-white/50 bg-white/70 backdrop-blur-2xl px-4 py-6 fixed inset-y-0 left-0 z-50 lg:sticky lg:top-0 lg:h-screen transform transition-transform duration-300 shadow-[4px_0_24px_rgba(0,0,0,0.02)] ${isMobileMenuOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"}`}>
                 <div className="flex items-center justify-between lg:block">
                     {/* Brand */}
-                <div className="mb-8 mt-2 px-2">
-                    <div className="flex items-center mb-1">
-                        <span className="font-black text-2xl tracking-tight text-slate-800">
-                            EVIKO<span className="text-blue-600"> POS</span>
-                        </span>
-                    </div>
-                    <p className="text-[10px] uppercase font-bold tracking-widest text-slate-400">Super Admin Portal</p>
+                <div className="mb-6 mt-2 px-2">
+                    <Eviko3DLogo size="md" href="/super-admin" />
                 </div>
                 <button 
                     onClick={() => setIsMobileMenuOpen(false)} 

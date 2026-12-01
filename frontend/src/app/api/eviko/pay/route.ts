@@ -4,6 +4,7 @@ import { getSession } from "@/lib/backend/auth";
 import { prisma } from "@/lib/backend/db";
 import { jwtVerify } from "jose";
 import { JWT_SECRET } from "@/lib/backend/jwt";
+import { adjustWarehouseStock } from "@/lib/backend/warehouseService";
 
 async function getAuthTenantId(request: NextRequest): Promise<string | null> {
     try {
@@ -33,12 +34,42 @@ const METHOD_MAP: Record<string, string> = {
     qr:   "QR kod",
 };
 
+// To'lov usulini aniqlashtirish yordamchisi
+function isDebtPayment(method: string): boolean {
+    const m = (method || "").toLowerCase();
+    return m.includes("qarz") || m.includes("nasiya") || m.includes("debt");
+}
+
+function isCashPayment(method: string): boolean {
+    const m = (method || "").toLowerCase();
+    return m.includes("naqd") || m === "cash";
+}
+
+function isOnlinePayment(method: string): boolean {
+    const m = (method || "").toLowerCase();
+    return m.includes("click") || m.includes("payme") || m.includes("uzum") || m.includes("qr");
+}
+
+function isCardPayment(method: string): boolean {
+    const m = (method || "").toLowerCase();
+    return m.includes("karta") || m.includes("card") || m.includes("plastik") || m.includes("terminal") || isOnlinePayment(m);
+}
+
+// Kassa harakati kategoriyasini aniqlash
+function getKassaCategory(method: string, isDebt: boolean): string {
+    if (isDebt) return "Qarzga sotuv";
+    if (isCashPayment(method)) return "Sotuv tushumi (Naqd)";
+    if (isOnlinePayment(method)) return "Sotuv tushumi (Online)";
+    if (isCardPayment(method)) return "Sotuv tushumi (Karta)";
+    return "Sotuv tushumi";
+}
+
 export async function POST(request: NextRequest) {
     try {
         const tenantId = await getAuthTenantId(request);
         if (!tenantId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-        const { tableId, items, paymentMethod, total, waiterName, tableLabel, serviceFee, customerId, extraFeeAmount, payments } =
+        const { tableId, items, paymentMethod, total, waiterName, tableLabel, serviceFee, customerId, extraFeeAmount, payments, isDebt: bodyIsDebt } =
             await request.json();
 
         if (!items || items.length === 0) {
@@ -75,10 +106,17 @@ export async function POST(request: NextRequest) {
         const grandTotal = extraFeeAmount !== undefined && extraFeeAmount !== null
             ? Math.round((total || 0) + Number(extraFeeAmount))
             : Math.round((total || 0) * (1 + (serviceFee ?? 0)));
+
+        const isDebt = Boolean(bodyIsDebt)
+            || isDebtPayment(paymentMethod)
+            || (Array.isArray(payments) && payments.some((p: any) => p.isDebt || isDebtPayment(p.method)));
+
+        // Aralash to'lovda to'lov usuli nomi
         const methodName = payments && payments.length > 0 ? "Aralash" : (METHOD_MAP[paymentMethod] || paymentMethod);
 
-        if (!customerId) {
-            return NextResponse.json({ error: "To'lovni amalga oshirish uchun ro'yxatdan mijoz tanlashingiz shart!" }, { status: 400 });
+        // Faqat qarzga yopilganda mijoz tanlanishi majburiy
+        if (isDebt && !customerId) {
+            return NextResponse.json({ error: "Qarzga yopish uchun ro'yxatdan mijoz tanlashingiz shart!" }, { status: 400 });
         }
 
         // Calculate daily order number
@@ -94,60 +132,97 @@ export async function POST(request: NextRequest) {
         });
         const nextOrderNumber = (lastTx?.dailyOrderNumber || 0) + 1;
 
-        // 1. Create Transaction
+        // 1. Tranzaksiya yaratish — qarz bo'lsa method aniq "qarz" sifatida saqlanadi
+        const txMethod = isDebt ? "qarz" : methodName;
+
         const transaction = await prisma.transaction.create({
             data: {
                 tenantId,
                 amount: grandTotal,
-                method: methodName,
+                method: txMethod,
                 status: "completed",
                 queueStatus: "PREPARING",
                 dailyOrderNumber: nextOrderNumber,
                 kassirName: waiterName || null,
                 notes: tableLabel ? `EVIKO - ${tableLabel}` : "EVIKO",
-                customerId: customerId,
+                customerId: customerId || null,
             },
         });
 
-        // 1.a Update Customer Stats
+        // 1.a Mijoz statistikasini yangilash
         if (customerId) {
-            await prisma.customer.update({
-                where: { id: customerId },
-                data: {
-                    totalPurchases: { increment: grandTotal },
-                    lastVisit: new Date(),
-                    bonusPoints: { increment: Math.floor(grandTotal * 0.01) },
-                },
-            });
+            try {
+                await prisma.customer.update({
+                    where: { id: customerId },
+                    data: {
+                        totalPurchases: { increment: grandTotal },
+                        lastVisit: new Date(),
+                        // Qarz bo'lsa bonus berilmaydi — pul kassaga tushmagan
+                        bonusPoints: isDebt ? undefined : { increment: Math.floor(grandTotal * 0.01) },
+                    },
+                });
+            } catch {}
         }
 
-        // 1.b Create Moliya Income record automatically
-        if (payments && payments.length > 0) {
-            for (const p of payments) {
-                if (p.amount > 0) {
-                    await prisma.kassiHarakat.create({
-                        data: {
-                            tenantId,
-                            type: "income",
-                            category: "Sotuv tushumi",
-                            amount: p.amount,
-                            description: `Sotuv ${tableLabel ? '(Stol: ' + tableLabel + ')' : '(POS Terminal)'}. Check: ${transaction.id.slice(-6)}`,
-                            paymentMethod: METHOD_MAP[p.method] || p.method,
-                            date: new Date(),
-                            createdBy: waiterName || "System",
-                        }
-                    });
+        // 1.b Kassa Harakati (Moliya) — qarz bo'lsa kirim YOQ, faqat yozuv
+        if (!isDebt) {
+            // Haqiqiy pul tushgan — kassa kirimiga yozamiz
+            if (payments && payments.length > 0) {
+                for (const p of payments) {
+                    const pIsDebt = p.isDebt || isDebtPayment(p.method);
+                    if (p.amount > 0 && !pIsDebt) {
+                        await prisma.kassiHarakat.create({
+                            data: {
+                                tenantId,
+                                type: "income",
+                                category: getKassaCategory(p.method, false),
+                                amount: p.amount,
+                                description: `Sotuv ${tableLabel ? '(Stol: ' + tableLabel + ')' : '(POS Terminal)'}. Check: ${transaction.id.slice(-6)}`,
+                                paymentMethod: METHOD_MAP[p.method] || p.method,
+                                date: new Date(),
+                                createdBy: waiterName || "System",
+                            }
+                        });
+                    } else if (p.amount > 0 && pIsDebt) {
+                        // Aralash to'lovda qarz qismi — alohida "Qarzga sotuv" yozuvi
+                        await prisma.kassiHarakat.create({
+                            data: {
+                                tenantId,
+                                type: "income",
+                                category: "Qarzga sotuv",
+                                amount: p.amount,
+                                description: `Qarzga sotuv ${tableLabel ? '(Stol: ' + tableLabel + ')' : ''}. Check: ${transaction.id.slice(-6)}. Mijoz: ${customerId || 'noma\'lum'}`,
+                                paymentMethod: p.method,
+                                date: new Date(),
+                                createdBy: waiterName || "System",
+                            }
+                        });
+                    }
                 }
+            } else {
+                await prisma.kassiHarakat.create({
+                    data: {
+                        tenantId,
+                        type: "income",
+                        category: getKassaCategory(methodName, false),
+                        amount: grandTotal,
+                        description: `Sotuv ${tableLabel ? '(Stol: ' + tableLabel + ')' : '(POS Terminal)'}. Check: ${transaction.id.slice(-6)}`,
+                        paymentMethod: methodName,
+                        date: new Date(),
+                        createdBy: waiterName || "System",
+                    }
+                });
             }
         } else {
+            // Qarzga sotuv — kassaga pul tushmagan, faqat qarz yozuvi
             await prisma.kassiHarakat.create({
                 data: {
                     tenantId,
                     type: "income",
-                    category: "Sotuv tushumi",
+                    category: "Qarzga sotuv",
                     amount: grandTotal,
-                    description: `Sotuv ${tableLabel ? '(Stol: ' + tableLabel + ')' : '(POS Terminal)'}. Check: ${transaction.id.slice(-6)}`,
-                    paymentMethod: methodName,
+                    description: `Qarzga sotuv ${tableLabel ? '(Stol: ' + tableLabel + ')' : '(POS Terminal)'}. Check: ${transaction.id.slice(-6)}. Mijoz: ${customerId}`,
+                    paymentMethod: "qarz",
                     date: new Date(),
                     createdBy: waiterName || "System",
                 }
@@ -177,68 +252,110 @@ export async function POST(request: NextRequest) {
                 if (product) {
                     // Deduct the product's own stock if it's a trackable item (mahsulot)
                     if (product.stock > 0) {
-                        const newStock = Math.max(0, product.stock - item.qty);
-                        await prisma.product.update({
-                            where: { id: product.id },
-                            data: { stock: newStock }
-                        });
-
-                        // Log as expenditure
-                        await prisma.inventoryExpenditure.create({
-                            data: {
+                        try {
+                            await adjustWarehouseStock({
                                 tenantId,
-                                date: new Date(),
-                                productId: product.id,
-                                productName: product.name,
-                                quantity: item.qty,
-                                unit: product.unit || "dona",
-                                reason: "sale",
-                                fromWarehouse: "Asosiy Ombor",
-                                employee: waiterName || "POS",
-                                notes: `Sotuv (${tableLabel || "Kassa"}): ${transaction.id.slice(-6)}`,
-                            },
-                        });
+                                warehouseName: "Asosiy Ombor",
+                                itemId: product.id,
+                                itemType: "mahsulot",
+                                changeQty: -item.qty,
+                                unit: product.unit || "dona"
+                            });
+
+                            // Log as expenditure
+                            await prisma.inventoryExpenditure.create({
+                                data: {
+                                    tenantId,
+                                    date: new Date(),
+                                    productId: product.id,
+                                    itemType: "mahsulot",
+                                    productName: product.name,
+                                    quantity: item.qty,
+                                    unit: product.unit || "dona",
+                                    reason: "sale",
+                                    fromWarehouse: "Asosiy Ombor",
+                                    employee: waiterName || "POS",
+                                    notes: `Sotuv (${tableLabel || "Kassa"}): ${transaction.id.slice(-6)}`,
+                                    totalCost: item.qty * (Number(product.costPrice) || 0)
+                                },
+                            });
+                        } catch (prodErr) {
+                            console.error("[POS] Product stock deduct error:", prodErr);
+                        }
                     }
 
-                    // 🟢 RETSEPT KALKULYATSIYASI — Xomashyo zaxirasini kamaytirish
-                    const autoCalc = Number(product.autoCalculate) !== 0;
-                    if (autoCalc && product.recipes) {
-                        let parsedRecipes: { xomashyoId: string; amount: number }[] = [];
-                        try { parsedRecipes = JSON.parse(product.recipes); } catch {}
-
-                        for (const recipe of parsedRecipes) {
-                            if (!recipe.xomashyoId || !recipe.amount) continue;
-                            const totalDeduct = recipe.amount * item.qty;
-                            try {
-                                // Mavjud zaxirani tekshirish
-                                const ing = await prisma.ubtIngredient.findFirst({
-                                    where: { id: recipe.xomashyoId, tenantId }
-                                });
-                                if (ing) {
-                                    const newIngStock = Math.max(0, Number(ing.stock) - totalDeduct);
-                                    await prisma.ubtIngredient.update({
-                                        where: { id: ing.id },
-                                        data: { stock: newIngStock }
-                                    });
-
-                                    // Xomashyo ishlatilganligi haqida hisobot (Chiqim)
-                                    await prisma.inventoryExpenditure.create({
-                                        data: {
-                                            tenantId,
-                                            date: new Date(),
-                                            productId: null, // Xomashyo uchun null qo'yamiz (InventoryExpenditure Product ga bog'langan)
-                                            productName: ing.name,
-                                            quantity: totalDeduct,
-                                            unit: ing.unit || "kg",
-                                            reason: "sale",
-                                            fromWarehouse: "Oshxona Ombori", // Odatda taomlar oshxonadan chiqadi
-                                            employee: waiterName || "POS",
-                                            notes: `Retsept bo'yicha: ${product.name} (Sotuv: ${transaction.id.slice(-6)})`,
-                                        },
+                    // 🟢 QOZONLI TAOM vs ODDIY RETSEPT KALKULYATSIYASI
+                    const isBatch = product.sku === "batch_cooked";
+                    if (isBatch) {
+                        // 🍲 Qozonli taom: Xomashyo pishirish vaqtida (Ishlab chiqarish aktida) yechib bo'lingan!
+                        // Kassada faqat qozondagi porsiya qoldig'i kamaytiriladi, xomashyo qayta yechilmaydi.
+                        try {
+                            const batchSettings = await prisma.platformSettings.findUnique({
+                                where: { key: `qozon_batches_${tenantId}` }
+                            });
+                            if (batchSettings?.value) {
+                                const batches = JSON.parse(batchSettings.value);
+                                const activeBatch = batches.find((b: any) => b.dishId === product.id && b.status === "active" && b.portionsRemaining > 0);
+                                if (activeBatch) {
+                                    activeBatch.portionsSold = (activeBatch.portionsSold || 0) + item.qty;
+                                    activeBatch.portionsRemaining = Math.max(0, activeBatch.portionsRemaining - item.qty);
+                                    await prisma.platformSettings.update({
+                                        where: { key: `qozon_batches_${tenantId}` },
+                                        data: { value: JSON.stringify(batches) }
                                     });
                                 }
-                            } catch (ingErr) {
-                                console.error("[Retsept] Ingredient stock deduction error:", ingErr);
+                            }
+                        } catch (batchErr) {
+                            console.error("[Qozon] Batch stock deduction error:", batchErr);
+                        }
+                    } else {
+                        // 🍳 Buyurtmaga asosan tayyorlanadigan taom: Har bir chekda Brutto bo'yicha xomashyo yechiladi
+                        const autoCalc = Number(product.autoCalculate) !== 0;
+                        if (autoCalc && product.recipes) {
+                            let parsedRecipes: { xomashyoId: string; amount?: number; brutto?: number }[] = [];
+                            try { parsedRecipes = JSON.parse(product.recipes); } catch {}
+
+                            for (const recipe of parsedRecipes) {
+                                const rawAmount = recipe.brutto ?? recipe.amount ?? 0;
+                                if (!recipe.xomashyoId || !rawAmount) continue;
+                                const totalDeduct = rawAmount * item.qty;
+                                try {
+                                    // Mavjud zaxirani tekshirish
+                                    const ing = await prisma.ubtIngredient.findFirst({
+                                        where: { id: recipe.xomashyoId, tenantId }
+                                    });
+                                    if (ing) {
+                                        await adjustWarehouseStock({
+                                            tenantId,
+                                            warehouseName: "Oshxona Ombori",
+                                            itemId: ing.id,
+                                            itemType: ing.type || "xomashyo",
+                                            changeQty: -totalDeduct,
+                                            unit: ing.unit || "kg"
+                                        });
+
+                                        // Xomashyo ishlatilganligi haqida hisobot (Chiqim)
+                                        await prisma.inventoryExpenditure.create({
+                                            data: {
+                                                tenantId,
+                                                date: new Date(),
+                                                productId: null,
+                                                ingredientId: ing.id,
+                                                itemType: ing.type || "xomashyo",
+                                                productName: ing.name,
+                                                quantity: Math.round(totalDeduct * 1000) / 1000,
+                                                unit: ing.unit || "kg",
+                                                reason: "sale",
+                                                fromWarehouse: "Oshxona Ombori",
+                                                employee: waiterName || "POS",
+                                                notes: `Retsept (Brutto): ${product.name} (Sotuv: ${transaction.id.slice(-6)})`,
+                                                totalCost: Math.round(totalDeduct * (Number(ing.price) || 0))
+                                            },
+                                        });
+                                    }
+                                } catch (ingErr) {
+                                    console.error("[Retsept] Ingredient stock deduction error:", ingErr);
+                                }
                             }
                         }
                     }

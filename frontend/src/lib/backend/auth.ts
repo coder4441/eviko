@@ -204,25 +204,29 @@ export async function authenticateAdmin(shopCode: string | null, username: strin
 
     // Normalize: remove all spaces from phone number (e.g. "+998 77 123 45 67" -> "+998771234567")
     const normalizedUsername = username.replace(/\s+/g, "");
+    const cleanDigits = username.replace(/\D/g, "").slice(-9);
 
     if (shopCode) {
-        // shopCode bilan bitta query
-        tenant = await prisma.tenant.findUnique({ where: { shopCode } });
+        tenant = await prisma.tenant.findUnique({ where: { shopCode: shopCode.toUpperCase() } });
     } else {
-        // Avval bitta OR query bilan barcha variantlarni qidiramiz (4-5 query o'rniga 1 ta)
-        const orConditions: object[] = [
-            { adminUsername: normalizedUsername },
-            { phone: normalizedUsername },
-        ];
-        if (normalizedUsername !== username) {
-            orConditions.push({ adminUsername: username });
-            orConditions.push({ phone: username });
-        }
-        const matchingTenants = await prisma.tenant.findMany({ where: { OR: orConditions } });
-        if (matchingTenants.length > 1) {
+        const allTenants = await prisma.tenant.findMany({
+            where: { status: { in: ["active", "trial", "suspended"] } },
+        });
+        const matched = allTenants.filter(t => {
+            const tDigits = (t.phone || "").replace(/\D/g, "").slice(-9);
+            const tAdminDigits = (t.adminUsername || "").replace(/\D/g, "").slice(-9);
+            if (cleanDigits.length >= 7 && (tDigits === cleanDigits || tAdminDigits === cleanDigits)) return true;
+            const normT = (t.phone || "").replace(/\s+/g, "");
+            const normA = (t.adminUsername || "").replace(/\s+/g, "");
+            if (normT === normalizedUsername || normA === normalizedUsername) return true;
+            if (t.phone === username || t.adminUsername === username) return true;
+            return false;
+        });
+
+        if (matched.length > 1) {
             return { success: false, requireShopCode: true, error: "Sizning raqamingiz tizimda bir nechta filialga ulangan. Iltimos, aynan qaysi filialga kirmoqchi ekanligingizni bilishimiz uchun 'Shop Code' ni ham kiriting." };
         }
-        tenant = matchingTenants.length > 0 ? matchingTenants[0] : null;
+        tenant = matched.length > 0 ? matched[0] : null;
     }
 
     if (!tenant || !["active", "trial", "suspended"].includes(tenant.status)) {
@@ -234,12 +238,14 @@ export async function authenticateAdmin(shopCode: string | null, username: strin
 
     const passwordValid = await verifyPassword(password, tenant.adminPasswordHash);
 
-    // Check password and that username matches (normalized comparison)
+    // Check password and that username matches (normalized comparison + digits comparison)
+    const tenantPhoneDigits = (tenant.phone || "").replace(/\D/g, "").slice(-9);
     const usernameMatches =
         tenant.adminUsername === normalizedUsername ||
         tenant.adminUsername === username ||
         tenant.phone === normalizedUsername ||
-        tenant.phone === username;
+        tenant.phone === username ||
+        (cleanDigits.length >= 7 && tenantPhoneDigits === cleanDigits);
 
     if (!passwordValid || !usernameMatches) {
         return { success: false, error: "Login yoki parol noto'g'ri" };
@@ -290,17 +296,32 @@ export async function authenticateSuperAdmin(password: string) {
  */
 export async function authenticatePlatformUser(phone: string, password: string, agentCode?: string) {
     let normalizedPhone = phone.replace(/\s+/g, "");
-    if (!normalizedPhone.startsWith("+")) {
-        normalizedPhone = "+" + normalizedPhone; // fallback for users not entering +
-    }
-    const user = await prisma.platformUser.findUnique({ where: { phone: normalizedPhone } });
+    const digitsOnly = phone.replace(/\D/g, "");
+    const last9 = digitsOnly.length >= 9 ? digitsOnly.slice(-9) : digitsOnly;
+
+    // Find user by flexible phone matching (exact, +998, endsWith last 9 digits)
+    const user = await prisma.platformUser.findFirst({
+        where: {
+            OR: [
+                { phone: normalizedPhone },
+                { phone: "+" + normalizedPhone.replace(/^\+/, "") },
+                { phone: "+998" + last9 },
+                { phone: { endsWith: last9 } }
+            ]
+        }
+    });
 
     if (!user || user.status !== "active") {
         return { success: false, error: "Hisob topilmadi yoki to'xtatilgan" };
     }
 
     if (agentCode && user.role === "Agent") {
-        if (user.agentCode !== agentCode && user.agentCode !== agentCode.replace("#", "").trim()) {
+        const cleanInput = agentCode.replace(/[#\s]/g, "").toUpperCase();
+        const cleanSaved = (user.agentCode || "").replace(/[#\s]/g, "").toUpperCase();
+        const zeroAsOInput = cleanInput.replace(/^0/, "O");
+        const zeroAsOSaved = cleanSaved.replace(/^0/, "O");
+
+        if (cleanSaved !== cleanInput && zeroAsOSaved !== zeroAsOInput && cleanSaved !== zeroAsOInput && zeroAsOSaved !== cleanInput) {
             return { success: false, error: "Agent kodi noto'g'ri" };
         }
     }

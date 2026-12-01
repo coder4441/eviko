@@ -8,31 +8,33 @@ import {
     UserCheck, Warehouse,
     ChevronLeft, ChevronRight, Printer,
     DollarSign, CalendarCheck, Clock, Headset, CreditCard, Building2, X, Menu,
-    Home, PieChart, Users, ShoppingBag, QrCode
+    Home, PieChart, Users, ShoppingBag, QrCode, Settings, UtensilsCrossed, Tv, Smartphone, Bike, Star
 } from "lucide-react";
 import { useLang } from "@/lib/LangContext";
 import clsx from "clsx";
 import { useFrontendStore } from "@/lib/frontend/store";
 import { ChevronDown } from "lucide-react";
 import UserProfile from "./UserProfile";
+import Eviko3DLogo from "@/components/ui/Eviko3DLogo";
 
 interface NavItem {
     href: string;
     icon: React.ComponentType<any>;
     key: string;
     subItems?: { href: string; label: string; isI18n?: boolean }[];
+    iconColor?: string;
+    iconBg?: string;
 }
 
 const BLOCKED_NAV_ITEMS: NavItem[] = [
-    { href: "/billing", icon: CreditCard, key: "nav.billing" },
+    { href: "/billing", icon: CreditCard, key: "nav.billing", iconColor: "text-blue-600", iconBg: "bg-blue-100" },
 ];
 
 const NAV_ITEMS: NavItem[] = [
-    { href: "/eviko", icon: LayoutDashboard, key: "nav.dashboard" },
-    { href: "/eviko/reports", icon: BarChart3, key: "nav.reports" },
-    { href: "/eviko/davomat", icon: Clock, key: "nav.attendance" },
+    { href: "/eviko", icon: LayoutDashboard, key: "nav.dashboard", iconColor: "text-blue-600", iconBg: "bg-blue-100/90" },
+    { href: "/eviko/reports", icon: BarChart3, key: "nav.reports", iconColor: "text-purple-600", iconBg: "bg-purple-100/90" },
     {
-        href: "/eviko/nomenklatura", icon: Package, key: "nav.nomenclature",
+        href: "/eviko/nomenklatura", icon: Package, key: "nav.nomenclature", iconColor: "text-orange-600", iconBg: "bg-orange-100/90",
         subItems: [
             { href: "/eviko/nomenklatura/taomlar", label: "nav.nom_dishes", isI18n: true },
             { href: "/eviko/nomenklatura/kategoriya", label: "nav.nom_dish_cats", isI18n: true },
@@ -43,17 +45,18 @@ const NAV_ITEMS: NavItem[] = [
         ]
     },
     {
-        href: "/eviko/ombor", icon: Warehouse, key: "nav.ombor",
+        href: "/eviko/ombor", icon: Warehouse, key: "nav.ombor", iconColor: "text-amber-600", iconBg: "bg-amber-100/90",
         subItems: [
             { href: "/eviko/ombor/qoldiqlar", label: "nav.ombor_qoldiqlar", isI18n: true },
             { href: "/eviko/ombor/kirim", label: "nav.ombor_kirim", isI18n: true },
             { href: "/eviko/ombor/kochirish", label: "nav.ombor_kochirish", isI18n: true },
             { href: "/eviko/ombor/inventarizatsiya", label: "nav.ombor_inventarizatsiya", isI18n: true },
             { href: "/eviko/ombor/sjisaniya", label: "nav.ombor_sjisaniya", isI18n: true },
+            { href: "/eviko/ombor/ishlab-chiqarish", label: "nav.ombor_ishlab_chiqarish", isI18n: true },
         ]
     },
     {
-        href: "/eviko/users", icon: UserCheck, key: "nav.users",
+        href: "/eviko/users", icon: UserCheck, key: "nav.users", iconColor: "text-sky-600", iconBg: "bg-sky-100/90",
         subItems: [
             { href: "/eviko/users/kassir", label: "nav.users_kassir", isI18n: true },
             { href: "/eviko/users/ofitsiant", label: "nav.users_ofitsiant", isI18n: true },
@@ -66,26 +69,29 @@ const NAV_ITEMS: NavItem[] = [
         ]
     },
     {
-        href: "/eviko/moliya", icon: DollarSign, key: "nav.finance",
+        href: "/eviko/moliya", icon: DollarSign, key: "nav.finance", iconColor: "text-emerald-600", iconBg: "bg-emerald-100/90",
         subItems: [
             { href: "/eviko/moliya", label: "nav.fin_cash", isI18n: true },
         ]
     },
     {
-        href: "/eviko/kontragent", icon: Building2, key: "nav.contractors",
+        href: "/eviko/feedback", icon: Star, key: "nav.feedback", iconColor: "text-amber-500", iconBg: "bg-amber-100/90"
+    },
+    {
+        href: "/eviko/kontragent", icon: Building2, key: "nav.contractors", iconColor: "text-teal-600", iconBg: "bg-teal-100/90",
         subItems: [
             { href: "/eviko/kontragent/yetkazib-beruvchilar", label: "nav.kont_suppliers", isI18n: true },
             { href: "/eviko/kontragent/klientlar", label: "nav.kont_clients", isI18n: true }
         ]
     },
     {
-        href: "/eviko/support", icon: Headset, key: "nav.support",
-    },
-    {
-        href: "/eviko/qr-menu", icon: QrCode, key: "nav.qr_menu",
-    },
-    {
-        href: "/billing", icon: CreditCard, key: "nav.billing",
+        href: "/settings", icon: Settings, key: "nav.settings", iconColor: "text-indigo-600", iconBg: "bg-indigo-100/90",
+        subItems: [
+            { href: "/settings", label: "Tizim sozlamalari", isI18n: false },
+            { href: "/eviko/settings/printers", label: "Printerlar", isI18n: false },
+            { href: "/billing", label: "Obuna & Tariflar", isI18n: false },
+            { href: "/eviko/support", label: "Texnik yordam", isI18n: false },
+        ]
     },
 ];
 
@@ -147,27 +153,36 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, onMobileOpe
 
     const sidebarContent = (
         <>
-            {/* Sidebar Header (Collapse button) */}
-            <div className="flex items-center px-4 py-4 border-b border-surface-border">
-                {/* Mobile close button */}
-                {mobileOpen && (
-                    <button
-                        onClick={onMobileClose}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-surface-elevated transition-all md:hidden ml-auto"
-                    >
-                        <X size={18} />
-                    </button>
+            {/* Sidebar Header (Logo + Collapse button) */}
+            <div className="flex items-center justify-between px-3.5 py-3.5 border-b border-surface-border gap-2">
+                {!collapsed ? (
+                    <Eviko3DLogo size="md" />
+                ) : (
+                    <Eviko3DLogo size="xs" />
                 )}
-                {/* Desktop collapse button */}
-                <button
-                    onClick={() => setCollapsed(!collapsed)}
-                    className={clsx(
-                        "p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-surface-elevated transition-all hidden md:flex",
-                        collapsed ? "mx-auto" : "ml-auto"
+
+                <div className="flex items-center gap-1">
+                    {/* Mobile close button */}
+                    {mobileOpen && (
+                        <button
+                            onClick={onMobileClose}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-surface-elevated transition-all md:hidden"
+                        >
+                            <X size={18} />
+                        </button>
                     )}
-                >
-                    {collapsed ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
-                </button>
+                    {/* Desktop collapse button */}
+                    <button
+                        onClick={() => setCollapsed(!collapsed)}
+                        className={clsx(
+                            "p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-surface-elevated transition-all hidden md:flex",
+                            collapsed && "mx-auto"
+                        )}
+                        title={collapsed ? "Kengaytirish" : "Yig'ish"}
+                    >
+                        {collapsed ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
+                    </button>
+                </div>
             </div>
 
             {/* Navigation */}
@@ -191,8 +206,14 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, onMobileOpe
                                     )}
                                 >
                                     <div className="flex items-center gap-3">
-                                        <Icon size={18} className="flex-shrink-0" />
-                                        {!collapsed && <span className="text-sm truncate">{t(key)}</span>}
+                                        <div className={clsx(
+                                            "w-7 h-7 rounded-lg flex items-center justify-center shrink-0 shadow-2xs",
+                                            item.iconBg,
+                                            item.iconColor
+                                        )}>
+                                            <Icon size={15} className="shrink-0" />
+                                        </div>
+                                        {!collapsed && <span className="text-sm font-semibold truncate">{t(key)}</span>}
                                     </div>
                                     {!collapsed && (
                                         <ChevronDown size={14} className={clsx("transition-transform", isExpanded && "rotate-180")} />
@@ -207,9 +228,15 @@ export default function Sidebar({ mobileOpen = false, onMobileClose, onMobileOpe
                                         isActive && "active text-brand-400 bg-brand-500/10"
                                     )}
                                 >
-                                    <Icon size={18} className="flex-shrink-0" />
+                                    <div className={clsx(
+                                        "w-7 h-7 rounded-lg flex items-center justify-center shrink-0 shadow-2xs",
+                                        item.iconBg,
+                                        item.iconColor
+                                    )}>
+                                        <Icon size={15} className="shrink-0" />
+                                    </div>
                                     {!collapsed && (
-                                        <span className="text-sm truncate">{t(key)}</span>
+                                        <span className="text-sm font-semibold truncate">{t(key)}</span>
                                     )}
                                 </Link>
                             )}

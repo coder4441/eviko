@@ -2,15 +2,14 @@ export const dynamic = 'force-dynamic';
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/backend/db";
 import { getSession } from "@/lib/backend/auth";
-
-
+import { adjustWarehouseStock } from "@/lib/backend/warehouseService";
 
 // ─── Helper: get usdRate for tenant ──────────────────────────────────────────
 async function getUsdRate(tenantId: string): Promise<number> {
     try {
         const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
         if (tenant?.settings) {
-            const s = JSON.parse((tenant.settings) as string);
+            const s = typeof tenant.settings === "string" ? JSON.parse(tenant.settings) : tenant.settings;
             if (s.usdRate) return Number(s.usdRate);
         }
     } catch {}
@@ -31,8 +30,6 @@ export async function GET(req: Request) {
             return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
         }
 
-        // Fetch all rows with extra columns
-        // Fetch all rows with extra columns using ORM
         const rows = await prisma.inventoryReceipt.findMany({
             where: { tenantId: session.tenantId },
             include: { product: true },
@@ -63,7 +60,9 @@ export async function GET(req: Request) {
             const doc = docsMap.get(docKey);
             doc.items.push({
                 id: r.id,
-                productId: r.productId,
+                productId: r.productId || r.ingredientId,
+                ingredientId: r.ingredientId,
+                itemType: r.itemType || "mahsulot",
                 productName: r.productName,
                 quantity: Number(r.quantity),
                 unit: r.unit,
@@ -110,49 +109,29 @@ export async function POST(req: Request) {
             const cost = Number(item.costPrice) || 0;
             const costUzs = toUzs(cost, currency || "UZS", usdRate);
             const totalUzs = qty * costUzs;
-            const pType = item.productType || "";
+            const pType = item.productType || "mahsulot";
+            const isIngredient = pType === "xomashyo" || pType === "polfabrikat";
 
-            if (pId) {
-                // Mahsulot (Product jadvali)
-                if (pType === "mahsulot" || pType === "taom" || !pType) {
-                    const existingProduct = await prisma.product.findUnique({
-                        where: { id: pId, tenantId: session.tenantId }
+            if (pId && (status === 'accepted' || !status)) {
+                try {
+                    const stockRes = await adjustWarehouseStock({
+                        tenantId: session.tenantId,
+                        warehouseName: warehouse || "Asosiy Ombor",
+                        itemId: pId,
+                        itemType: pType,
+                        changeQty: qty,
+                        newPrice: costUzs,
+                        unit: pUnit
                     });
-                    if (existingProduct && status === 'accepted') {
-                        pName = existingProduct.name;
-                        pUnit = existingProduct.unit;
-                        await prisma.product.update({
-                            where: { id: pId },
-                            data: {
-                                stock: existingProduct.stock + qty,
-                                costPrice: costUzs  // UZS ga o'tkazilgan narx
-                            }
-                        });
-                    }
-                }
-
-                // Xomashyo / Polfabrikat
-                if (pType === "xomashyo" || pType === "polfabrikat") {
-                    try {
-                        const ing = await prisma.ubtIngredient.findFirst({
-                            where: { id: pId, tenantId: session.tenantId }
-                        });
-                        if (ing && status === 'accepted') {
-                            pName = ing.name;
-                            pUnit = ing.unit;
-                            const newStock = Number(ing.stock || 0) + qty;
-                            await prisma.ubtIngredient.update({
-                                where: { id: pId },
-                                data: { stock: newStock, price: costUzs }
-                            });
-                        }
-                    } catch (e) {
-                        console.error("UbtIngredient stock update error:", e);
-                    }
+                    if (stockRes.itemName) pName = stockRes.itemName;
+                    if (stockRes.itemUnit) pUnit = stockRes.itemUnit;
+                } catch (stockErr) {
+                    console.error("Kirim adjustWarehouseStock error:", stockErr);
                 }
             }
 
-            const receiptProductId = (pType === "xomashyo" || pType === "polfabrikat") ? null : pId;
+            const receiptProductId = isIngredient ? null : pId;
+            const receiptIngredientId = isIngredient ? pId : null;
 
             const receipt = await prisma.inventoryReceipt.create({
                 data: {
@@ -160,6 +139,8 @@ export async function POST(req: Request) {
                     date: new Date(date || Date.now()),
                     supplier: supplier || "Noma'lum",
                     productId: receiptProductId,
+                    ingredientId: receiptIngredientId,
+                    itemType: pType,
                     productName: pName,
                     quantity: qty,
                     unit: pUnit,
@@ -182,10 +163,10 @@ export async function POST(req: Request) {
         }
 
         // Auto-generate Moliya Expense — UZS da saqlash
-        if (status === "accepted") {
+        if (status === "accepted" || !status) {
             const totalUzsAll = createdReceipts.reduce((sum, r) => sum + (r.totalCostUzs || 0), 0);
             if (totalUzsAll > 0) {
-                const kh = await prisma.kassiHarakat.create({
+                await prisma.kassiHarakat.create({
                     data: {
                         tenantId: session.tenantId,
                         type: "expense",
@@ -207,7 +188,7 @@ export async function POST(req: Request) {
                 tenantId: session.tenantId,
                 user: session.userId,
                 action: "INVENTORY_RECEIPT_CREATED",
-                detail: `${createdReceipts.length} ta mahsulot qabul qilindi. Valyuta: ${currency || "UZS"}`,
+                detail: `${createdReceipts.length} ta mahsulot qabul qilindi. Valyuta: ${currency || "UZS"}. Hujjat: ${documentId}`,
                 type: "create"
             }
         });
@@ -215,7 +196,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ success: true, documentId, count: createdReceipts.length });
     } catch (e: any) {
         console.error("Kirim Error:", e);
-        return NextResponse.json({ error: "Xatolik yuz berdi" }, { status: 500 });
+        return NextResponse.json({ error: e.message || "Xatolik yuz berdi" }, { status: 500 });
     }
 }
 
@@ -231,7 +212,7 @@ export async function DELETE(req: Request) {
         const documentId: string = body.documentId;
         if (!documentId) return NextResponse.json({ error: "documentId majburiy" }, { status: 400 });
 
-        // 1️⃣ Get all items of this document (with productType from notes)
+        // 1️⃣ Get all items of this document
         const rows = await prisma.inventoryReceipt.findMany({
             where: { documentId, tenantId: session.tenantId }
         });
@@ -246,44 +227,22 @@ export async function DELETE(req: Request) {
         if (wasAccepted) {
             for (const row of rows) {
                 const qty = Number(row.quantity || 0);
-                const notes: string = row.notes || "";
-                // productType ni notes ichidan o'qiymiz (Tur: xomashyo)
-                const typeMatch = notes.match(/Tur:\s*(\S+)/);
-                const pType = typeMatch ? typeMatch[1] : "";
-                const pId = row.productId;
+                const itemId = row.ingredientId || row.productId;
+                const itemType = row.itemType || (row.ingredientId ? "xomashyo" : "mahsulot");
 
-                if (!pId && !pType) continue;
-
-                if (pType === "xomashyo" || pType === "polfabrikat") {
-                    // UbtIngredient stock kamaytirish
+                if (itemId && qty > 0) {
                     try {
-                        const ing = await prisma.ubtIngredient.findFirst({
-                            where: { 
-                                id: pId || row.productName,
-                                tenantId: session.tenantId 
-                            }
+                        await adjustWarehouseStock({
+                            tenantId: session.tenantId,
+                            warehouseName: row.warehouse,
+                            itemId,
+                            itemType,
+                            changeQty: -qty, // Qoldiqdan ayirib orqaga qaytarish
+                            unit: row.unit
                         });
-                        if (ing) {
-                            const newStock = Math.max(0, Number(ing.stock || 0) - qty);
-                            await prisma.ubtIngredient.update({
-                                where: { id: ing.id },
-                                data: { stock: newStock }
-                            });
-                        }
-                    } catch (e) { console.error("Ingredient rollback error:", e); }
-                } else if (pId) {
-                    // Product stock kamaytirish
-                    try {
-                        const product = await prisma.product.findUnique({
-                            where: { id: pId, tenantId: session.tenantId }
-                        });
-                        if (product) {
-                            await prisma.product.update({
-                                where: { id: pId },
-                                data: { stock: Math.max(0, product.stock - qty) }
-                            });
-                        }
-                    } catch (e) { console.error("Product rollback error:", e); }
+                    } catch (rollbackErr) {
+                        console.error("Kirim rollback error for item:", itemId, rollbackErr);
+                    }
                 }
             }
         }
@@ -298,9 +257,9 @@ export async function DELETE(req: Request) {
         }
 
         // 4️⃣ Delete InventoryReceipt rows
-        for (const row of rows) {
-            await prisma.inventoryReceipt.delete({ where: { id: row.id } });
-        }
+        await prisma.inventoryReceipt.deleteMany({
+            where: { documentId, tenantId: session.tenantId }
+        });
 
         // 5️⃣ Audit log
         await prisma.auditLog.create({
@@ -308,7 +267,7 @@ export async function DELETE(req: Request) {
                 tenantId: session.tenantId,
                 user: session.userId,
                 action: "INVENTORY_RECEIPT_DELETED",
-                detail: `Hujjat o'chirildi. ${rows.length} ta mahsulot stock orqaga qaytarildi. documentId: ${documentId}`,
+                detail: `Kirim hujjati o'chirildi. ${rows.length} ta mahsulot zaxirasi orqaga qaytarildi. Hujjat: ${documentId}`,
                 type: "delete"
             }
         });
@@ -324,4 +283,3 @@ export async function DELETE(req: Request) {
         return NextResponse.json({ error: e.message }, { status: 500 });
     }
 }
-

@@ -1,34 +1,75 @@
 #!/usr/bin/env node
-// Phusion Passenger / cPanel Node.js App uchun server
-// Bu fayl "Application startup file" sifatida ko'rsatiladi
+// EVIKO POS — Lokal server (production mode)
+// Ishga tushirish: node server.js
 
-const { createServer } = require('http');
-const { parse } = require('url');
-const next = require('next');
+const path = require('path');
+const fs = require('fs');
 
-const dev = process.env.NODE_ENV !== 'production';
-const hostname = process.env.HOSTNAME || 'localhost';
-const port = parseInt(process.env.PORT || '3000', 10);
+// ── 1. Muhit o'zgaruvchilarini yuklash ──────────────────────
+// Lokal .env faylidan o'qiymiz (eviko.uz .env.production ni EMAS)
+function loadEnv(filePath) {
+    if (!fs.existsSync(filePath)) return;
+    const lines = fs.readFileSync(filePath, 'utf8').split('\n');
+    for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        const eqIdx = trimmed.indexOf('=');
+        if (eqIdx === -1) continue;
+        const key = trimmed.slice(0, eqIdx).trim();
+        let val = trimmed.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, '');
+        if (!process.env[key]) process.env[key] = val;
+    }
+}
 
-const app = next({ dev, hostname, port });
-const handle = app.getRequestHandler();
+// Avval .env ni yukla (lokal DB manzili)
+loadEnv(path.join(__dirname, '.env'));
 
-app.prepare().then(() => {
-    createServer(async (req, res) => {
-        try {
-            const parsedUrl = parse(req.url, true);
-            await handle(req, res, parsedUrl);
-        } catch (err) {
-            console.error('Error handling request:', err);
-            res.statusCode = 500;
-            res.end('Internal Server Error');
+// NODE_ENV ni production ga majburan o'rnat
+process.env.NODE_ENV = 'production';
+
+// Lokal DB manzilini kafolatlash
+if (!process.env.DATABASE_URL || process.env.DATABASE_URL.includes('evikouz_')) {
+    process.env.DATABASE_URL = 'postgresql://postgres:password@127.0.0.1:5432/eviko';
+}
+
+// Port ni majburan 3000 ga o'rnat
+process.env.PORT = '3000';
+process.env.HOSTNAME = '0.0.0.0';
+
+// ── 2. Standalone server static fayllarini sinxronlash ──────
+const standaloneDir = path.join(__dirname, '.next', 'standalone');
+const standaloneStatic = path.join(standaloneDir, '.next', 'static');
+const buildStatic = path.join(__dirname, '.next', 'static');
+const standalonePublic = path.join(standaloneDir, 'public');
+const buildPublic = path.join(__dirname, 'public');
+
+function copyDirSync(src, dest) {
+    if (!fs.existsSync(src)) return;
+    if (!fs.existsSync(dest)) fs.mkdirSync(dest, { recursive: true });
+    for (const item of fs.readdirSync(src)) {
+        const srcPath = path.join(src, item);
+        const destPath = path.join(dest, item);
+        if (fs.statSync(srcPath).isDirectory()) {
+            copyDirSync(srcPath, destPath);
+        } else {
+            fs.copyFileSync(srcPath, destPath);
         }
-    }).listen(port, (err) => {
-        if (err) throw err;
-        console.log(`> EVIKO POS Ready on http://${hostname}:${port}`);
-        console.log(`> Environment: ${process.env.NODE_ENV}`);
-    });
-}).catch((err) => {
-    console.error('Failed to start server:', err);
+    }
+}
+
+// Har doim static va public fayllarni yangilab turish
+copyDirSync(buildStatic, standaloneStatic);
+copyDirSync(buildPublic, standalonePublic);
+
+// ── 3. Standalone serverni ishga tushirish ───────────────────
+const standaloneServer = path.join(standaloneDir, 'server.js');
+
+if (!fs.existsSync(standaloneServer)) {
+    console.error('❌ .next/standalone/server.js topilmadi!');
+    console.error('   "npm run build" ni ishga tushiring va qayta urinib ko\'ring.');
     process.exit(1);
-});
+}
+
+console.log('> EVIKO POS server ishga tushmoqda...');
+console.log(`> Database: ${process.env.DATABASE_URL}`);
+require(standaloneServer);

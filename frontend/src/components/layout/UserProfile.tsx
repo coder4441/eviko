@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-    ChevronUp, LogOut, Settings, Printer, Trash2, KeyRound, CheckCircle2, AlertCircle, X, Lock, Eye, EyeOff, Check, ShieldAlert, AlertTriangle, Download
+    ChevronUp, LogOut, Settings, Printer, Trash2, KeyRound, CheckCircle2, AlertCircle, X, Lock, Eye, EyeOff, Check, ShieldAlert, AlertTriangle, Download, CreditCard
 } from "lucide-react";
 import { useFrontendStore } from "@/lib/frontend/store";
 import clsx from "clsx";
@@ -276,6 +276,13 @@ export default function UserProfile({ collapsed, placement = "sidebar" }: { coll
                         <Printer size={15} className="text-slate-500 dark:text-slate-400" /> Printerlar
                     </button>
 
+                    <button
+                        onClick={() => { router.push("/billing"); setShowUser(false); }}
+                        className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-surface-elevated transition-colors"
+                    >
+                        <CreditCard size={15} className="text-indigo-500 dark:text-indigo-400" /> Obuna va Tariflar
+                    </button>
+
                     <div className="border-t border-slate-200 dark:border-surface-border my-1" />
 
                     <button
@@ -290,7 +297,7 @@ export default function UserProfile({ collapsed, placement = "sidebar" }: { coll
                             onClick={async () => { 
                                 logout(); 
                                 try { await fetch('/api/auth/logout', { method: 'POST' }); } catch {}
-                                router.replace("/?mode=admin"); 
+                                router.replace("/login"); 
                             }}
                             className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-red-500 dark:text-danger hover:bg-red-50 dark:hover:bg-surface-elevated transition-colors"
                         >

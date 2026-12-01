@@ -68,13 +68,43 @@ export async function GET(request: NextRequest) {
             }
         }
 
+        const search = url.searchParams.get("search")?.trim();
+
         // Apply filters directly to prisma
         const transactions = await prisma.transaction.findMany({
-            where: { tenantId, ...(dateFilter ? { createdAt: dateFilter } : {}) },
+            where: {
+                tenantId,
+                ...(dateFilter ? { createdAt: dateFilter } : {}),
+                ...(search ? {
+                    OR: [
+                        { id: { contains: search, mode: "insensitive" } },
+                        { notes: { contains: search, mode: "insensitive" } },
+                        { kassirName: { contains: search, mode: "insensitive" } },
+                        { customer: { name: { contains: search, mode: "insensitive" } } },
+                        { customer: { phone: { contains: search } } },
+                    ]
+                } : {})
+            },
             orderBy: { createdAt: 'desc' },
             take: limit,
-            include: { items: true }
+            include: {
+                items: true,
+                customer: { select: { id: true, name: true, phone: true } },
+            }
         });
+
+        // Attach sales returns if any
+        const txIds = (transactions as any[]).map((t: any) => t.id);
+        const allReturns: any[] = txIds.length > 0 ? await (prisma as any).salesReturn.findMany({
+            where: { transactionId: { in: txIds }, tenantId },
+            include: { items: true }
+        }) : [];
+
+        const returnsByTx: Record<string, any[]> = {};
+        for (const ret of allReturns) {
+            if (!returnsByTx[ret.transactionId]) returnsByTx[ret.transactionId] = [];
+            returnsByTx[ret.transactionId].push(ret);
+        }
 
         // Summary stats — fetch today's summary using exact custom business day bounds
         const todayBase = getBusinessDayBounds(new Date(), dayRefreshTime, true);
@@ -101,10 +131,13 @@ export async function GET(request: NextRequest) {
                 amount: Number(r.amount),
                 method: r.method,
                 status: r.status,
+                dailyOrderNumber: r.dailyOrderNumber,
                 kassirName: r.kassirName,
                 notes: r.notes,
                 createdAt: r.createdAt,
-                items: r.items
+                customer: r.customer,
+                items: r.items,
+                returns: returnsByTx[r.id] || [],
             })),
             summary: {
                 totalToday,

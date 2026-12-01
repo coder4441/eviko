@@ -5,14 +5,52 @@ import { prisma } from "@/lib/backend/db";
 import { hashPassword } from "@/lib/backend/auth";
 import { createAuditLog } from "@/lib/backend/audit";
 import { isPhoneGloballyUnique } from "@/lib/backend/validators";
+import { jwtVerify } from "jose";
+import { JWT_SECRET } from "@/lib/backend/jwt";
 
-export async function GET(_request: NextRequest) {
+async function getCallerTenantId(request: NextRequest): Promise<string | null> {
+    // 1. Session cookie (Admin panel)
     try {
         const session = await getSession();
-        if (!session?.tenantId) {
+        if (session?.tenantId) return session.tenantId;
+    } catch {}
+
+    // 2. JWT Bearer token (POS apparat sessiyasi)
+    const authHeader = request.headers.get("Authorization");
+    if (authHeader?.startsWith("Bearer ")) {
+        try {
+            const { payload } = await jwtVerify(authHeader.slice(7), JWT_SECRET);
+            if (payload.tenantId) return payload.tenantId as string;
+        } catch {}
+    }
+
+    // 3. ShopCode yoki tenantId query parametri (POS qurilmasi uchun)
+    try {
+        const qTenantId = request.nextUrl.searchParams.get("tenantId");
+        if (qTenantId) {
+            const t = await prisma.tenant.findUnique({ where: { id: qTenantId } });
+            if (t && t.status === "active") return t.id;
+        }
+        const shopCode = request.nextUrl.searchParams.get("shopCode");
+        if (shopCode) {
+            const t = await prisma.tenant.findUnique({ where: { shopCode: shopCode.toUpperCase() } });
+            if (t && t.status === "active") return t.id;
+        }
+
+        // 4. Lokal monoblok serveri (bitta tenant bo'lsa avtomatik mos keladi)
+        const singleTenant = await prisma.tenant.findFirst();
+        if (singleTenant) return singleTenant.id;
+    } catch {}
+
+    return null;
+}
+
+export async function GET(request: NextRequest) {
+    try {
+        const tenantId = await getCallerTenantId(request);
+        if (!tenantId) {
             return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
         }
-        const tenantId = session.tenantId;
 
         const staff = await prisma.staff.findMany({
             where: { tenantId },

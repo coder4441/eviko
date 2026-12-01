@@ -75,6 +75,9 @@ model Tenant {
   staff                Staff[]
   tariff               Tariff?                @relation(fields: [tariffId], references: [id])
   transactions         Transaction[]
+  warehouseStocks      WarehouseStock[]
+  productionBatches    ProductionBatch[]
+  salesReturns         SalesReturn[]
 
   @@index([adminUsername])
   @@index([phone])
@@ -90,8 +93,8 @@ model Product {
   category         String
   sellingPrice     Float
   costPrice        Float
-  stock            Int                    @default(0)
-  minStock         Int                    @default(10)
+  stock            Float                  @default(0)
+  minStock         Float                  @default(10)
   unit             String
   image            String?
   createdAt        DateTime               @default(now())
@@ -111,6 +114,7 @@ model Product {
   writeoffs        InventoryWriteoff[]
   tenant           Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   transactionItems TransactionItem[]
+  salesReturnItems SalesReturnItem[]
 
   @@index([tenantId])
 }
@@ -122,7 +126,7 @@ model InventoryReceipt {
   supplier     String
   productId    String?
   productName  String
-  quantity     Int
+  quantity     Float
   unit         String
   costPrice    Float
   totalCost    Float
@@ -138,10 +142,13 @@ model InventoryReceipt {
   documentId   String?
   costPriceUzs Float?    @default(0)
   totalCostUzs Float?    @default(0)
+  ingredientId String?
+  itemType     String?   @default("mahsulot")
   product      Product?  @relation(fields: [productId], references: [id])
   tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId])
+  @@index([documentId])
 }
 
 model InventoryExpenditure {
@@ -150,17 +157,22 @@ model InventoryExpenditure {
   date          DateTime @default(now())
   productId     String?
   productName   String
-  quantity      Int
+  quantity      Float
   unit          String
   reason        String
   fromWarehouse String
   employee      String
   notes         String?
   createdAt     DateTime @default(now())
+  documentId    String?
+  ingredientId  String?
+  itemType      String?  @default("mahsulot")
+  totalCost     Float?   @default(0)
   product       Product? @relation(fields: [productId], references: [id])
   tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId])
+  @@index([documentId])
 }
 
 model InventoryTransfer {
@@ -169,7 +181,7 @@ model InventoryTransfer {
   date          DateTime @default(now())
   productId     String?
   productName   String
-  quantity      Int
+  quantity      Float
   unit          String
   fromWarehouse String
   toWarehouse   String
@@ -177,49 +189,62 @@ model InventoryTransfer {
   status        String
   notes         String?
   createdAt     DateTime @default(now())
+  documentId    String?
+  ingredientId  String?
+  itemType      String?  @default("mahsulot")
   product       Product? @relation(fields: [productId], references: [id])
   tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId])
+  @@index([documentId])
 }
 
 model InventoryCount {
-  id          String   @id @default(cuid())
-  tenantId    String
-  date        DateTime @default(now())
-  warehouse   String
-  productId   String?
-  productName String
-  systemStock Int
-  actualStock Int
-  difference  Int
-  unit        String
-  employee    String
-  status      String
-  createdAt   DateTime @default(now())
-  product     Product? @relation(fields: [productId], references: [id])
-  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  id           String   @id @default(cuid())
+  tenantId     String
+  date         DateTime @default(now())
+  warehouse    String
+  productId    String?
+  productName  String
+  systemStock  Float
+  actualStock  Float
+  difference   Float
+  unit         String
+  employee     String
+  status       String
+  createdAt    DateTime @default(now())
+  documentId   String?
+  ingredientId String?
+  itemType     String?  @default("mahsulot")
+  product      Product? @relation(fields: [productId], references: [id])
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId])
+  @@index([documentId])
 }
 
 model InventoryWriteoff {
-  id          String   @id @default(cuid())
-  tenantId    String
-  date        DateTime @default(now())
-  productId   String?
-  productName String
-  quantity    Int
-  unit        String
-  reason      String
-  totalLoss   Float
-  approvedBy  String
-  status      String
-  createdAt   DateTime @default(now())
-  product     Product? @relation(fields: [productId], references: [id])
-  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  id            String   @id @default(cuid())
+  tenantId      String
+  date          DateTime @default(now())
+  productId     String?
+  productName   String
+  quantity      Float
+  unit          String
+  reason        String
+  totalLoss     Float
+  approvedBy    String
+  status        String
+  createdAt     DateTime @default(now())
+  documentId    String?
+  fromWarehouse String?  @default("Asosiy Ombor")
+  ingredientId  String?
+  itemType      String?  @default("mahsulot")
+  product       Product? @relation(fields: [productId], references: [id])
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId])
+  @@index([documentId])
 }
 
 model Staff {
@@ -280,6 +305,7 @@ model Transaction {
   customer   Customer?         @relation(fields: [customerId], references: [id])
   tenant     Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   items      TransactionItem[]
+  returns    SalesReturn[]
 
   @@index([tenantId])
   @@index([tenantId, status])
@@ -439,13 +465,13 @@ model SmartReservation {
 
 model AuditLog {
   id        String   @id @default(cuid())
-  tenantId  String
+  tenantId  String?
   user      String
   action    String
   detail    String
   type      String
   createdAt DateTime @default(now())
-  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant    Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId])
 }
@@ -624,10 +650,13 @@ model UbtIngredient {
   name       String
   unit       String
   stock      Float    @default(0)
+  minStock   Float    @default(5)
   price      Float    @default(0)
   type       String   @default("xomashyo")
   categoryId String?
   createdAt  DateTime @default(now())
+
+  @@index([tenantId])
 }
 
 model UbtSupplier {
@@ -659,4 +688,86 @@ model CashShift {
   tenant        Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId])
+}
+
+model WarehouseStock {
+  id            String   @id @default(cuid())
+  tenantId      String
+  warehouseName String   @default("Asosiy Ombor")
+  itemId        String
+  itemType      String   @default("xomashyo") // mahsulot | xomashyo | polfabrikat
+  stock         Float    @default(0)
+  minStock      Float    @default(5)
+  unit          String   @default("kg")
+  updatedAt     DateTime @updatedAt
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, warehouseName, itemId])
+  @@index([tenantId, warehouseName])
+  @@index([tenantId, itemId])
+}
+
+model ProductionBatch {
+  id                String    @id @default(cuid())
+  tenantId          String
+  batchNumber       String
+  dishId            String
+  dishName          String
+  portionsCooked    Float
+  portionsSold      Float     @default(0)
+  portionsRemaining Float
+  chefName          String
+  warehouse         String    @default("Asosiy Ombor")
+  cookedAt          DateTime  @default(now())
+  status            String    @default("active") // active | closed
+  costPerPortion    Float     @default(0)
+  totalCost         Float     @default(0)
+  notes             String?
+  ingredientsUsed   Json?
+  closeAction       String?
+  closedAt          DateTime?
+  closingNotes      String?
+  createdAt         DateTime  @default(now())
+  tenant            Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, status])
+  @@index([tenantId, dishId])
+}
+
+model SalesReturn {
+  id            String            @id @default(cuid())
+  tenantId      String
+  transactionId String
+  returnNumber  String?
+  totalAmount   Float
+  refundMethod  String            @default("Naqd pul")
+  reason        String?
+  notes         String?
+  staffName     String?
+  createdAt     DateTime          @default(now())
+
+  tenant        Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  transaction   Transaction       @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  items         SalesReturnItem[]
+
+  @@index([tenantId])
+  @@index([transactionId])
+  @@index([tenantId, createdAt])
+}
+
+model SalesReturnItem {
+  id            String      @id @default(cuid())
+  salesReturnId String
+  productId     String?
+  name          String
+  quantity      Int         @default(1)
+  price         Float
+  total         Float
+  restock       Boolean     @default(true)
+
+  salesReturn   SalesReturn @relation(fields: [salesReturnId], references: [id], onDelete: Cascade)
+  product       Product?    @relation(fields: [productId], references: [id])
+
+  @@index([salesReturnId])
+  @@index([productId])
 }

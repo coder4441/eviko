@@ -2,9 +2,9 @@
 /**
  * LockScreensaver — qulf bosilganda chiqadigan reklama ekrani
  * Tizim imkoniyatlarini aylanma slaydlarda ko'rsatadi.
- * Ekranga 2 marta tegilganda (double-tap) onUnlock chaqiriladi.
+ * Ekranga bitta bosish bilan onUnlock chaqiriladi.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
     UtensilsCrossed, Zap, BarChart3, Boxes, ShieldCheck, Printer, Hand, Image as ImageIcon, X
 } from "lucide-react";
@@ -66,7 +66,6 @@ const SLIDES = [
 export default function LockScreensaver({ onUnlock }: { onUnlock: () => void }) {
     const [slide, setSlide] = useState(0);
     const [now, setNow] = useState(() => new Date());
-    const lastTapRef = useRef(0);
     const [bgImage, setBgImage] = useState("");
     const [showBgMenu, setShowBgMenu] = useState(false);
 
@@ -87,15 +86,11 @@ export default function LockScreensaver({ onUnlock }: { onUnlock: () => void }) 
         return () => { clearInterval(t); clearInterval(s); };
     }, []);
 
-    // Double-tap / double-click — touch ekranlarda ham ishlashi uchun qo'lda aniqlanadi
-    const handleTap = () => {
-        const t = Date.now();
-        if (t - lastTapRef.current < 450) {
-            lastTapRef.current = 0;
-            onUnlock();
-        } else {
-            lastTapRef.current = t;
-        }
+    // Bitta bosish yoki teginish bilan qulfni ochish
+    const handleTap = (e: React.SyntheticEvent) => {
+        // Fon tugmasi yoki uning ichidagi elementni bosganida — qulfni ochmaylik
+        if ((e.target as HTMLElement).closest("[data-bg-btn]")) return;
+        onUnlock();
     };
 
     const cur = SLIDES[slide];
@@ -114,7 +109,7 @@ export default function LockScreensaver({ onUnlock }: { onUnlock: () => void }) 
                 </>
             )}
 
-            <div className="absolute inset-0 cursor-pointer" onPointerDown={handleTap} />
+            <div className="absolute inset-0 cursor-pointer" onPointerDown={handleTap} onClick={handleTap} onTouchStart={handleTap} />
 
             {/* Yengil fon sharlari — blur filtri o'rniga radial-gradient (GPU tejamkor) */}
             <div className="ss-orb ss-orb-1" style={{ background: `radial-gradient(circle, ${cur.glow}38 0%, transparent 70%)` }} />
@@ -165,15 +160,15 @@ export default function LockScreensaver({ onUnlock }: { onUnlock: () => void }) 
 
                 {/* Pastki ko'rsatma */}
                 <div className="absolute bottom-8 left-0 right-0 flex flex-col items-center gap-2">
-                    <div className="ss-pulse flex items-center gap-2.5 px-5 py-2.5 rounded-full bg-white/10 border border-white/10 pointer-events-none">
-                        <Hand size={16} className="text-sky-300" />
-                        <span className="text-slate-300 text-sm font-bold">Davom etish uchun ekranga 2 marta teging</span>
+                    <div className="ss-pulse flex items-center gap-2.5 px-6 py-3 rounded-full bg-sky-500/25 border border-sky-400/50 shadow-[0_0_24px_rgba(56,189,248,0.3)] pointer-events-none">
+                        <Hand size={18} className="text-sky-300 animate-bounce" />
+                        <span className="text-sky-100 text-sm md:text-base font-extrabold tracking-wide drop-shadow">Davom etish uchun ekranga bosing</span>
                     </div>
-                    <p className="text-slate-600 text-[11px] font-semibold mt-1">EVIKO POS · chaqqonpro.e-code.uz</p>
+                    <p className="text-slate-400 text-xs font-semibold mt-1">EVIKO POS · eviko.uz</p>
                 </div>
 
                 {/* Orqa fon tanlash tugmasi */}
-                <div className="absolute bottom-6 left-6 z-50 flex flex-col items-start pointer-events-auto">
+                <div data-bg-btn className="absolute bottom-6 left-6 z-50 flex flex-col items-start pointer-events-auto">
                     {showBgMenu && (
                         <div className="mb-3 p-3 rounded-2xl bg-slate-900/90 border border-slate-700 backdrop-blur-xl shadow-2xl animate-fade-in flex flex-wrap gap-3 max-w-[280px]">
                             {BG_IMAGES.map((bg) => (

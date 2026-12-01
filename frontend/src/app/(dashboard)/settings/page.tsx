@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import {
     Building2, Users, Shield, Database, ClipboardList,
-    Globe, Check, Plus, Edit, Lock, Bell, Server, Key, X, Printer, UtensilsCrossed, Trash2, ChevronRight, ChevronDown, Settings, Eye, EyeOff, CreditCard, DownloadCloud
+    Globe, Check, Plus, Edit, Lock, Bell, Server, Key, X, Printer, UtensilsCrossed, Trash2, ChevronRight, ChevronDown, Settings, Eye, EyeOff, CreditCard, DownloadCloud, QrCode, Banknote, Smartphone
 } from "lucide-react";
 import { mockBranches } from "@/lib/mockData";
 import { useLang } from "@/lib/LangContext";
@@ -13,6 +13,7 @@ import { api } from "@/lib/frontend/api";
 import { useFrontendStore } from "@/lib/frontend/store";
 import clsx from "clsx";
 import { PhoneInput } from "@/components/ui/PhoneInput";
+import QRMenuSettings from "@/components/settings/QRMenuSettings";
 
 
 const MODULE_PERMS_BASE = ["pos", "inventory", "crm", "reports", "staff", "ai", "wholesale", "ecommerce"];
@@ -145,6 +146,7 @@ export default function SettingsPage() {
     const [newUser, setNewUser] = useState({ name: "", phone: "", username: "", password: "", role: "Kassir", branch: "Asosiy Filial", printerIp: "", status: true, isMainMonoblock: false, showCashiersList: false, hasChefPrinter: false, printOrderCancellations: false, photoBase64: null as string | null, serviceFeePct: 10 });
     const [newBranch, setNewBranch] = useState({ name: "", city: "", manager: "" });
     const [newPayment, setNewPayment] = useState("");
+    const [newPaymentType, setNewPaymentType] = useState<"card" | "cash" | "debt">("card");
 
     // Permissions modal state
     const [permTarget, setPermTarget] = useState<any>(null);
@@ -293,6 +295,7 @@ export default function SettingsPage() {
                             { key: "branches", label: t("settings.branches"), icon: Building2 },
                             { key: "receipt", label: "Chek sozlamalari", icon: Printer },
                             ...(shopType === "smart" ? [{ key: "smart", label: "EVIKO sozlamalari", icon: UtensilsCrossed }] : []),
+                            { key: "qrmenu", label: "QR Menyu", icon: QrCode },
                             { key: "audit", label: t("settings.auditLog") || "Audit Jurnali", icon: ClipboardList },
                             { key: "downloads", label: "Dasturlar (Magazin)", icon: DownloadCloud },
                         ].map(tab => (
@@ -400,70 +403,213 @@ export default function SettingsPage() {
                                     </div>
                                 </div>
 
-                                {/* Payment Methods Section */}
-                                <div className="mt-6 pt-4 border-t border-slate-700/50">
-                                    <label className="block text-sm font-semibold text-slate-200">
-                                        Qo'shimcha to'lov turlari (To'lov oynasi uchun)
-                                    </label>
-                                    <p className="text-xs text-slate-400 mb-3">
-                                        Naqd, Karta va QR to'lovlardan tashqari o'z to'lov turlaringizni ro'yxatdan o'tkazing (Masalan: Uzum, Click, Payme).
+                                {/* To'lov turlari (Kassa uchun) — To'liq qo'lda boshqarish */}
+                                <div className="mt-8 pt-6 border-t border-slate-700/60">
+                                    <div className="flex items-center justify-between mb-2">
+                                        <label className="block text-base font-bold text-slate-100 flex items-center gap-2">
+                                            💳 To'lov turlari (Kassa uchun)
+                                        </label>
+                                        <span className="text-xs px-2.5 py-1 rounded-full bg-brand/10 text-brand font-semibold border border-brand/20">
+                                            {(((settingsData as any)?.tenant?.settings?.paymentMethods) || []).length} ta to'lov turi faol
+                                        </span>
+                                    </div>
+                                    <p className="text-xs text-slate-400 mb-4 leading-relaxed">
+                                        Kassadagi to'lov oynasida chiqadigan to'lov turlarini to'liq o'zingiz boshqaring. Bu yerda kiritilgan turlargina kassada chiqadi (ortiqcha turlar o'z-o'zidan chiqmaydi).
                                     </p>
-                                    
-                                    <div className="flex gap-2">
-                                        <input
-                                            type="text"
-                                            placeholder="Yangi to'lov turi nomi..."
-                                            className="input-field flex-1"
-                                            value={newPayment}
-                                            onChange={(e) => setNewPayment(e.target.value)}
-                                            onKeyDown={e => {
-                                                if (e.key === "Enter" && newPayment.trim()) {
-                                                    const current = ((settingsData as any)?.tenant?.settings?.paymentMethods) || [];
-                                                    updateSettingsMutation.mutate({
-                                                        ...((settingsData as any)?.tenant?.settings || {}),
-                                                        paymentMethods: [...current, { id: Date.now().toString(), name: newPayment.trim() }]
-                                                    });
-                                                    setNewPayment("");
-                                                }
-                                            }}
-                                        />
-                                        <button
-                                            onClick={() => {
-                                                if (!newPayment.trim()) return;
+
+                                    {/* Tezkor qo'shish tugmalari */}
+                                    <div className="mb-4">
+                                        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                                            ⚡ Tezkor qo'shish (1 bosishda):
+                                        </p>
+                                        <div className="flex flex-wrap gap-2">
+                                            {[
+                                                { name: "Naqd pul", type: "cash" as const, icon: Banknote, color: "hover:border-emerald-500/50 hover:bg-emerald-500/10 text-emerald-400" },
+                                                { name: "Plastik karta", type: "card" as const, icon: CreditCard, color: "hover:border-blue-500/50 hover:bg-blue-500/10 text-blue-400" },
+                                                { name: "Click", type: "card" as const, icon: Smartphone, color: "hover:border-cyan-500/50 hover:bg-cyan-500/10 text-cyan-400" },
+                                                { name: "Payme", type: "card" as const, icon: Smartphone, color: "hover:border-teal-500/50 hover:bg-teal-500/10 text-teal-400" },
+                                                { name: "Uzum Bank", type: "card" as const, icon: Smartphone, color: "hover:border-purple-500/50 hover:bg-purple-500/10 text-purple-400" },
+                                                { name: "Qarzga yopish", type: "debt" as const, icon: Users, color: "hover:border-amber-500/50 hover:bg-amber-500/10 text-amber-400" },
+                                            ].map((chip) => {
                                                 const current = ((settingsData as any)?.tenant?.settings?.paymentMethods) || [];
-                                                updateSettingsMutation.mutate({
-                                                    ...((settingsData as any)?.tenant?.settings || {}),
-                                                    paymentMethods: [...current, { id: Date.now().toString(), name: newPayment.trim() }]
-                                                });
-                                                setNewPayment("");
-                                            }}
-                                            className="btn-primary whitespace-nowrap"
-                                        >
-                                            <Plus size={16} /> Qo'shish
-                                        </button>
+                                                const alreadyExists = current.some((m: any) => m.name.toLowerCase() === chip.name.toLowerCase());
+                                                return (
+                                                    <button
+                                                        key={chip.name}
+                                                        type="button"
+                                                        disabled={alreadyExists}
+                                                        onClick={() => {
+                                                            if (alreadyExists) return;
+                                                            updateSettingsMutation.mutate({
+                                                                ...((settingsData as any)?.tenant?.settings || {}),
+                                                                paymentMethods: [...current, { id: `${chip.type}_${Date.now()}`, name: chip.name, type: chip.type }]
+                                                            });
+                                                        }}
+                                                        className={`text-xs px-3 py-1.5 rounded-xl border border-slate-700 bg-slate-800/80 font-bold transition-all flex items-center gap-1.5 ${
+                                                            alreadyExists ? "opacity-40 cursor-not-allowed text-slate-500" : chip.color
+                                                        }`}
+                                                        title={alreadyExists ? "Ro'yxatda mavjud" : "Qo'shish"}
+                                                    >
+                                                        <chip.icon size={13} />
+                                                        + {chip.name}
+                                                        {alreadyExists && <span className="text-[10px] text-slate-500 font-normal">(mavjud)</span>}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
                                     </div>
                                     
-                                    <div className="mt-4 flex flex-col gap-2">
-                                        {(((settingsData as any)?.tenant?.settings?.paymentMethods) || []).map((method: any) => (
-                                            <div key={method.id} className="flex flex-row items-center justify-between p-3 rounded-xl border border-slate-600 bg-surface-elevated">
-                                                <div className="flex items-center gap-3">
-                                                    <CreditCard size={18} className="text-brand" />
-                                                    <span className="text-sm font-bold text-slate-200">{method.name}</span>
-                                                </div>
-                                                <button
-                                                    onClick={() => {
+                                    {/* Qo'lda yangi to'lov turi qo'shish */}
+                                    <div className="p-3.5 rounded-2xl border border-slate-700/80 bg-slate-800/50 space-y-3">
+                                        <p className="text-xs font-bold text-slate-300">
+                                            Yangi to'lov turini qo'lda kiritish:
+                                        </p>
+                                        <div className="flex flex-col sm:flex-row gap-2">
+                                            <input
+                                                type="text"
+                                                placeholder="To'lov turi nomi (masalan: Humo, Uzcard, Anorbank, Nasiya...)"
+                                                className="input-field flex-1 text-sm"
+                                                value={newPayment}
+                                                onChange={(e) => setNewPayment(e.target.value)}
+                                                onKeyDown={e => {
+                                                    if (e.key === "Enter" && newPayment.trim()) {
                                                         const current = ((settingsData as any)?.tenant?.settings?.paymentMethods) || [];
                                                         updateSettingsMutation.mutate({
                                                             ...((settingsData as any)?.tenant?.settings || {}),
-                                                            paymentMethods: current.filter((m: any) => m.id !== method.id)
+                                                            paymentMethods: [...current, { id: `${newPaymentType}_${Date.now()}`, name: newPayment.trim(), type: newPaymentType }]
                                                         });
-                                                    }}
-                                                    className="w-8 h-8 flex items-center justify-center rounded-lg bg-red-500/10 text-red-500 hover:bg-red-500 hover:text-white transition-all"
+                                                        setNewPayment("");
+                                                    }
+                                                }}
+                                            />
+                                            <div className="flex gap-1.5">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setNewPaymentType("card")}
+                                                    className={`px-3 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1 border ${
+                                                        newPaymentType === "card"
+                                                            ? "bg-blue-600 text-white border-blue-500 shadow-md shadow-blue-900/30"
+                                                            : "bg-slate-800 text-slate-400 border-slate-700 hover:text-slate-200"
+                                                    }`}
                                                 >
-                                                    <Trash2 size={16} />
+                                                    <CreditCard size={14} /> Karta/Elektron
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setNewPaymentType("cash")}
+                                                    className={`px-3 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1 border ${
+                                                        newPaymentType === "cash"
+                                                            ? "bg-emerald-600 text-white border-emerald-500 shadow-md shadow-emerald-900/30"
+                                                            : "bg-slate-800 text-slate-400 border-slate-700 hover:text-slate-200"
+                                                    }`}
+                                                >
+                                                    <Banknote size={14} /> Naqd
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setNewPaymentType("debt")}
+                                                    className={`px-3 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1 border ${
+                                                        newPaymentType === "debt"
+                                                            ? "bg-amber-600 text-white border-amber-500 shadow-md shadow-amber-900/30"
+                                                            : "bg-slate-800 text-slate-400 border-slate-700 hover:text-slate-200"
+                                                    }`}
+                                                >
+                                                    <Users size={14} /> Qarz
                                                 </button>
                                             </div>
-                                        ))}
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    if (!newPayment.trim()) return;
+                                                    const current = ((settingsData as any)?.tenant?.settings?.paymentMethods) || [];
+                                                    updateSettingsMutation.mutate({
+                                                        ...((settingsData as any)?.tenant?.settings || {}),
+                                                        paymentMethods: [...current, { id: `${newPaymentType}_${Date.now()}`, name: newPayment.trim(), type: newPaymentType }]
+                                                    });
+                                                    setNewPayment("");
+                                                }}
+                                                className="btn-primary whitespace-nowrap text-xs font-bold px-4 py-2"
+                                            >
+                                                <Plus size={16} /> Qo'shish
+                                            </button>
+                                        </div>
+                                        <p className="text-[11px] text-slate-400">
+                                            {newPaymentType === "card" && "ℹ️ Karta / Elektron: Kassada qo'shimcha kalkulyatorsiz bir bosishda to'lanadi."}
+                                            {newPaymentType === "cash" && "ℹ️ Naqd pul: Kassada mijoz bergan summani kiritish va qaytim hisoblash oynasi chiqadi."}
+                                            {newPaymentType === "debt" && "ℹ️ Qarz: Kassada qarzni biriktirish uchun mijoz tanlash MAJBUR bo'ladi."}
+                                        </p>
+                                    </div>
+                                    
+                                    {/* Ro'yxat */}
+                                    <div className="mt-4 space-y-2">
+                                        {(((settingsData as any)?.tenant?.settings?.paymentMethods) || []).length === 0 ? (
+                                            <div className="p-4 rounded-xl border border-dashed border-slate-700 text-center text-slate-400 text-xs space-y-2">
+                                                <p>Hozircha to'lov turlari kiritilmagan. Yuqoridagi tezkor tugmalar orqali yoki qo'lda qo'shing.</p>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        const defaults = [
+                                                            { id: `cash_${Date.now()}`, name: "Naqd pul", type: "cash" },
+                                                            { id: `card_${Date.now()+1}`, name: "Plastik karta", type: "card" },
+                                                            { id: `click_${Date.now()+2}`, name: "Click", type: "card" },
+                                                            { id: `payme_${Date.now()+3}`, name: "Payme", type: "card" },
+                                                            { id: `debt_${Date.now()+4}`, name: "Qarzga yopish", type: "debt" },
+                                                        ];
+                                                        updateSettingsMutation.mutate({
+                                                            ...((settingsData as any)?.tenant?.settings || {}),
+                                                            paymentMethods: defaults
+                                                        });
+                                                    }}
+                                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand/10 text-brand text-xs font-bold hover:bg-brand/20 transition-all border border-brand/20"
+                                                >
+                                                    ⚡ Barcha standart to'lov turlarini qo'shish
+                                                </button>
+                                            </div>
+                                        ) : (
+                                            (((settingsData as any)?.tenant?.settings?.paymentMethods) || []).map((method: any) => {
+                                                const isDebt = method.type === "debt" || method.isDebt || method.name?.toLowerCase().includes("qarz") || method.name?.toLowerCase().includes("nasiya");
+                                                const isCash = method.type === "cash" || method.name?.toLowerCase().includes("naqd") || method.name?.toLowerCase().includes("cash");
+                                                return (
+                                                    <div key={method.id} className="flex flex-row items-center justify-between p-3 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:border-slate-600 transition-all">
+                                                        <div className="flex items-center gap-3">
+                                                            <div className={`p-2 rounded-lg ${
+                                                                isDebt ? "bg-amber-500/10 text-amber-400" :
+                                                                isCash ? "bg-emerald-500/10 text-emerald-400" :
+                                                                "bg-blue-500/10 text-blue-400"
+                                                            }`}>
+                                                                {isDebt ? <Users size={16} /> : isCash ? <Banknote size={16} /> : <CreditCard size={16} />}
+                                                            </div>
+                                                            <div>
+                                                                <span className="text-sm font-bold text-slate-100">{method.name}</span>
+                                                                <div className="flex items-center gap-2 mt-0.5">
+                                                                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                                                                        isDebt ? "bg-amber-500/20 text-amber-300" :
+                                                                        isCash ? "bg-emerald-500/20 text-emerald-300" :
+                                                                        "bg-blue-500/20 text-blue-300"
+                                                                    }`}>
+                                                                        {isDebt ? "👥 Qarz (Mijoz majburiy)" : isCash ? "💵 Naqd (Qaytim kalkulyatori)" : "💳 Karta / Elektron"}
+                                                                    </span>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                const current = ((settingsData as any)?.tenant?.settings?.paymentMethods) || [];
+                                                                updateSettingsMutation.mutate({
+                                                                    ...((settingsData as any)?.tenant?.settings || {}),
+                                                                    paymentMethods: current.filter((m: any) => m.id !== method.id)
+                                                                });
+                                                            }}
+                                                            className="w-8 h-8 flex items-center justify-center rounded-lg bg-red-500/10 text-red-500 hover:bg-red-500 hover:text-white transition-all"
+                                                            title="O'chirish"
+                                                        >
+                                                            <Trash2 size={15} />
+                                                        </button>
+                                                    </div>
+                                                );
+                                            })
+                                        )}
                                     </div>
                                 </div>
                             </div>
@@ -2005,6 +2151,13 @@ export default function SettingsPage() {
                         </div>
                     </div>
                 )}
+
+                    {/* QR Menu Tab */}
+                    {activeTab === "qrmenu" && (
+                        <div className="animate-fade-in">
+                            <QRMenuSettings />
+                        </div>
+                    )}
 
         </div>
     );

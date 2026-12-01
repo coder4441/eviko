@@ -54,7 +54,7 @@ export default function UsersDynamicPage({ params }: { params: { type: string } 
     const [searchQuery, setSearchQuery] = useState("");
     const [showAddUser, setShowAddUser] = useState(false);
     const [editingStaff, setEditingStaff] = useState<any | null>(null);
-    const [editForm, setEditForm] = useState({ name: "", branch: "Asosiy Filial", password: "", printerIp: "", isMainMonoblock: false, showCashiersList: false, hasChefPrinter: false, printOrderCancellations: false, serviceFeePct: 10, acceptCash: false, canVoidOrder: false, autoPrintReceipt: true, canAuditInventory: false, receiveLowStockAlerts: false, canWriteOff: false, canZal: true, canDelivery: true, canTakeaway: true });
+    const [editForm, setEditForm] = useState({ name: "", branch: "Asosiy Filial", password: "", printerIp: "", isMainMonoblock: false, showCashiersList: false, hasChefPrinter: false, printOrderCancellations: false, serviceFeePct: 10, acceptCash: false, acceptCard: true, acceptDebt: false, canDiscount: false, canVoidOrder: false, canRefund: false, canReprint: false, canCloseShift: true, canCashInOut: false, autoPrintReceipt: true, canAuditInventory: false, receiveLowStockAlerts: false, canWriteOff: false, canZal: true, canDelivery: true, canTakeaway: true });
 
     // Printers list from API
     const [printersList, setPrintersList] = useState<{ id: string; name: string; ipAddress: string }[]>([]);
@@ -72,7 +72,7 @@ export default function UsersDynamicPage({ params }: { params: { type: string } 
         printerIp: "", status: true, isMainMonoblock: false, showCashiersList: false, hasChefPrinter: false, printOrderCancellations: false, photoBase64: null as string | null,
         canZal: true, canDelivery: true, canTakeaway: true,
         // Kassir/Menejer
-        acceptCash: true, canDiscount: false, canVoidOrder: false, autoPrintReceipt: true,
+        acceptCash: true, acceptCard: true, acceptDebt: false, canDiscount: false, canVoidOrder: false, canRefund: false, canReprint: false, canCloseShift: true, canCashInOut: false, autoPrintReceipt: true,
         // Ofitsiant
         pinCode: "", assignedZone: "", serviceFeePct: 10,
         // Kuryer
@@ -96,7 +96,7 @@ export default function UsersDynamicPage({ params }: { params: { type: string } 
                 showCashiersList: false, hasChefPrinter: false, 
                 printOrderCancellations: false, photoBase64: null,
                 canZal: true, canDelivery: true, canTakeaway: true,
-                acceptCash: true, canDiscount: false, canVoidOrder: false, autoPrintReceipt: true,
+                acceptCash: true, acceptCard: true, acceptDebt: false, canDiscount: false, canVoidOrder: false, canRefund: false, canReprint: false, canCloseShift: true, canCashInOut: false, autoPrintReceipt: true,
                 pinCode: "", assignedZone: "", serviceFeePct: 10,
                 vehiclePlate: "", canSelfPickup: false,
                 kitchenSection: "Issiq sex", canViewKds: true,
@@ -302,21 +302,74 @@ export default function UsersDynamicPage({ params }: { params: { type: string } 
                                 <h4 className="text-sm font-semibold text-slate-300 mb-4">{targetRole} uchun maxsus sozlamalar</h4>
                                 
                                 {(targetRole === "Kassir" || targetRole === "Menejer") && (
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-12 gap-y-4 max-w-2xl">
-                                        {[
-                                            { key: 'acceptCash', label: 'Naqd pul qabul qilish' },
-                                            { key: 'canDiscount', label: 'Chegirma berish huquqi' },
-                                            { key: 'canVoidOrder', label: 'Buyurtmani bekor qilish huquqi' },
-                                            { key: 'autoPrintReceipt', label: 'To\'lovdan so\'ng avtomat chek chiqarish' },
-                                        ].map(toggle => (
-                                            <div key={toggle.key} className="flex items-center justify-between">
-                                                <span className="text-sm font-medium text-slate-400">{toggle.label}</span>
-                                                <label className="relative inline-flex items-center cursor-pointer">
-                                                    <input type="checkbox" className="sr-only peer" checked={(newUser as any)[toggle.key]} onChange={e => setNewUser({ ...newUser, [toggle.key]: e.target.checked })} />
-                                                    <div className="w-9 h-5 bg-slate-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-brand"></div>
-                                                </label>
+                                    <div className="space-y-4 max-w-3xl">
+                                        {/* Group 1: To'lov usullari */}
+                                        <div className="border border-slate-700/50 rounded-xl p-4">
+                                            <h5 className="text-xs font-bold uppercase tracking-widest text-slate-400 mb-3">💳 To'lov usullari</h5>
+                                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                                {[
+                                                    { key: 'acceptCash', label: 'Naqd pul', desc: 'Naqd qabul qilish' },
+                                                    { key: 'acceptCard', label: 'Plastik karta', desc: 'Uzcard / Humo / Visa' },
+                                                    { key: 'acceptDebt', label: 'Nasiya / Qarz', desc: 'Qarzga yopish huquqi' },
+                                                ].map(toggle => (
+                                                    <div key={toggle.key} className="flex items-center justify-between bg-slate-800/50 p-3 rounded-lg">
+                                                        <div>
+                                                            <p className="text-sm font-semibold text-slate-200">{toggle.label}</p>
+                                                            <p className="text-[11px] text-slate-500">{toggle.desc}</p>
+                                                        </div>
+                                                        <label className="relative inline-flex items-center cursor-pointer ml-2">
+                                                            <input type="checkbox" className="sr-only peer" checked={(newUser as any)[toggle.key]} onChange={e => setNewUser({ ...newUser, [toggle.key]: e.target.checked })} />
+                                                            <div className="w-9 h-5 bg-slate-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-brand"></div>
+                                                        </label>
+                                                    </div>
+                                                ))}
                                             </div>
-                                        ))}
+                                        </div>
+                                        {/* Group 2: Chegirma va Bekor qilish */}
+                                        <div className="border border-slate-700/50 rounded-xl p-4">
+                                            <h5 className="text-xs font-bold uppercase tracking-widest text-slate-400 mb-3">🔧 Chegirma va Bekor qilish</h5>
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                                {[
+                                                    { key: 'canDiscount', label: 'Chegirma berish', desc: 'Foiz yoki summa chegirma' },
+                                                    { key: 'canVoidOrder', label: 'Buyurtmani bekor qilish', desc: 'Taomni o\'chirish huquqi' },
+                                                    { key: 'canRefund', label: 'Chekni qaytarish (Vozvrat)', desc: 'To\'langan chekni qaytarish' },
+                                                    { key: 'canReprint', label: 'Chekni qayta chop etish', desc: 'Dublikat chek chiqarish' },
+                                                ].map(toggle => (
+                                                    <div key={toggle.key} className="flex items-center justify-between bg-slate-800/50 p-3 rounded-lg">
+                                                        <div>
+                                                            <p className="text-sm font-semibold text-slate-200">{toggle.label}</p>
+                                                            <p className="text-[11px] text-slate-500">{toggle.desc}</p>
+                                                        </div>
+                                                        <label className="relative inline-flex items-center cursor-pointer ml-2">
+                                                            <input type="checkbox" className="sr-only peer" checked={(newUser as any)[toggle.key]} onChange={e => setNewUser({ ...newUser, [toggle.key]: e.target.checked })} />
+                                                            <div className="w-9 h-5 bg-slate-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-brand"></div>
+                                                        </label>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                        {/* Group 3: Smena va Kassa */}
+                                        <div className="border border-slate-700/50 rounded-xl p-4">
+                                            <h5 className="text-xs font-bold uppercase tracking-widest text-slate-400 mb-3">🏦 Smena va Kassa</h5>
+                                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                                {[
+                                                    { key: 'canCloseShift', label: 'Smenani yopish', desc: 'Z-Otchyot chiqarish' },
+                                                    { key: 'canCashInOut', label: 'Pul kiritish/chiqarish', desc: 'Inkassatsiya' },
+                                                    { key: 'autoPrintReceipt', label: 'Avtomat chek', desc: 'To\'lovdan so\'ng avtomatik' },
+                                                ].map(toggle => (
+                                                    <div key={toggle.key} className="flex items-center justify-between bg-slate-800/50 p-3 rounded-lg">
+                                                        <div>
+                                                            <p className="text-sm font-semibold text-slate-200">{toggle.label}</p>
+                                                            <p className="text-[11px] text-slate-500">{toggle.desc}</p>
+                                                        </div>
+                                                        <label className="relative inline-flex items-center cursor-pointer ml-2">
+                                                            <input type="checkbox" className="sr-only peer" checked={(newUser as any)[toggle.key]} onChange={e => setNewUser({ ...newUser, [toggle.key]: e.target.checked })} />
+                                                            <div className="w-9 h-5 bg-slate-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-brand"></div>
+                                                        </label>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
                                     </div>
                                 )}
 
@@ -462,8 +515,14 @@ export default function UsersDynamicPage({ params }: { params: { type: string } 
                                     });
                                 } else if (targetRole === "Kassir" || targetRole === "Menejer") {
                                     if (newUser.acceptCash) perms.push("acceptCash");
+                                    if (newUser.acceptCard) perms.push("acceptCard");
+                                    if (newUser.acceptDebt) perms.push("acceptDebt");
                                     if (newUser.canDiscount) perms.push("discounts");
-                                    if (newUser.canVoidOrder) perms.push("refunds");
+                                    if (newUser.canVoidOrder) perms.push("canVoidOrder");
+                                    if (newUser.canRefund) perms.push("canRefund");
+                                    if (newUser.canReprint) perms.push("canReprint");
+                                    if (newUser.canCloseShift) perms.push("canCloseShift");
+                                    if (newUser.canCashInOut) perms.push("canCashInOut");
                                     customPhone = JSON.stringify({ printerIp: newUser.printerIp, autoPrintReceipt: newUser.autoPrintReceipt });
                                 } else if (targetRole === "Ofitsiant") {
                                     if (newUser.acceptCash) perms.push("acceptCash");
@@ -561,21 +620,74 @@ export default function UsersDynamicPage({ params }: { params: { type: string } 
                         </div>
                     )}
                     {(targetRole === "Kassir" || targetRole === "Menejer") && (
-                        <div className="grid grid-cols-2 gap-x-12 gap-y-4 max-w-2xl border-t border-slate-700/50 pt-4">
-                            {[
-                                { key: 'acceptCash', label: 'Naqd pul qabul qilish' },
-                                { key: 'canDiscount', label: 'Chegirma berish huquqi' },
-                                { key: 'canVoidOrder', label: 'Buyurtmani bekor qilish huquqi' },
-                                { key: 'autoPrintReceipt', label: 'To\'lovdan so\'ng avtomat chek chiqarish' },
-                            ].map(toggle => (
-                                <div key={toggle.key} className="flex items-center justify-between col-span-2">
-                                    <span className="text-sm font-medium text-slate-400">{toggle.label}</span>
-                                    <label className="relative inline-flex items-center cursor-pointer">
-                                        <input type="checkbox" className="sr-only peer" checked={!!(editForm as any)[toggle.key]} onChange={e => setEditForm({ ...editForm, [toggle.key]: e.target.checked })} />
-                                        <div className="w-9 h-5 bg-slate-600 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-brand"></div>
-                                    </label>
+                        <div className="space-y-4 max-w-3xl border-t border-slate-700/50 pt-4">
+                            {/* Group 1: To'lov usullari */}
+                            <div className="border border-slate-700/40 rounded-xl p-4">
+                                <h5 className="text-xs font-bold uppercase tracking-widest text-emerald-400 mb-3">💳 To'lov usullari</h5>
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                    {[
+                                        { key: 'acceptCash', label: 'Naqd pul', desc: 'Naqd qabul qilish' },
+                                        { key: 'acceptCard', label: 'Plastik karta', desc: 'Uzcard / Humo / Visa' },
+                                        { key: 'acceptDebt', label: 'Nasiya / Qarz', desc: 'Qarzga yopish huquqi' },
+                                    ].map(toggle => (
+                                        <div key={toggle.key} className="flex items-center justify-between bg-slate-50 dark:bg-slate-800/50 p-3 rounded-lg border border-slate-200 dark:border-slate-700/40">
+                                            <div>
+                                                <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">{toggle.label}</p>
+                                                <p className="text-[11px] text-slate-400 dark:text-slate-500">{toggle.desc}</p>
+                                            </div>
+                                            <label className="relative inline-flex items-center cursor-pointer ml-2">
+                                                <input type="checkbox" className="sr-only peer" checked={!!(editForm as any)[toggle.key]} onChange={e => setEditForm({ ...editForm, [toggle.key]: e.target.checked })} />
+                                                <div className="w-9 h-5 bg-slate-300 dark:bg-slate-600 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500"></div>
+                                            </label>
+                                        </div>
+                                    ))}
                                 </div>
-                            ))}
+                            </div>
+                            {/* Group 2: Chegirma va Bekor qilish */}
+                            <div className="border border-slate-700/40 rounded-xl p-4">
+                                <h5 className="text-xs font-bold uppercase tracking-widest text-amber-400 mb-3">🔧 Chegirma va Bekor qilish</h5>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    {[
+                                        { key: 'canDiscount', label: 'Chegirma berish', desc: 'Foiz yoki summa chegirma' },
+                                        { key: 'canVoidOrder', label: 'Buyurtmani bekor qilish', desc: 'Taomni o\'chirish huquqi' },
+                                        { key: 'canRefund', label: 'Chekni qaytarish (Vozvrat)', desc: 'To\'langan chekni qaytarish' },
+                                        { key: 'canReprint', label: 'Chekni qayta chop etish', desc: 'Dublikat chek chiqarish' },
+                                    ].map(toggle => (
+                                        <div key={toggle.key} className="flex items-center justify-between bg-slate-50 dark:bg-slate-800/50 p-3 rounded-lg border border-slate-200 dark:border-slate-700/40">
+                                            <div>
+                                                <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">{toggle.label}</p>
+                                                <p className="text-[11px] text-slate-400 dark:text-slate-500">{toggle.desc}</p>
+                                            </div>
+                                            <label className="relative inline-flex items-center cursor-pointer ml-2">
+                                                <input type="checkbox" className="sr-only peer" checked={!!(editForm as any)[toggle.key]} onChange={e => setEditForm({ ...editForm, [toggle.key]: e.target.checked })} />
+                                                <div className="w-9 h-5 bg-slate-300 dark:bg-slate-600 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-amber-500"></div>
+                                            </label>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                            {/* Group 3: Smena va Kassa */}
+                            <div className="border border-slate-700/40 rounded-xl p-4">
+                                <h5 className="text-xs font-bold uppercase tracking-widest text-blue-400 mb-3">🏦 Smena va Kassa</h5>
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                    {[
+                                        { key: 'canCloseShift', label: 'Smenani yopish', desc: 'Z-Otchyot chiqarish' },
+                                        { key: 'canCashInOut', label: 'Pul kiritish/chiqarish', desc: 'Inkassatsiya' },
+                                        { key: 'autoPrintReceipt', label: 'Avtomat chek', desc: 'To\'lovdan so\'ng avtomatik' },
+                                    ].map(toggle => (
+                                        <div key={toggle.key} className="flex items-center justify-between bg-slate-50 dark:bg-slate-800/50 p-3 rounded-lg border border-slate-200 dark:border-slate-700/40">
+                                            <div>
+                                                <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">{toggle.label}</p>
+                                                <p className="text-[11px] text-slate-400 dark:text-slate-500">{toggle.desc}</p>
+                                            </div>
+                                            <label className="relative inline-flex items-center cursor-pointer ml-2">
+                                                <input type="checkbox" className="sr-only peer" checked={!!(editForm as any)[toggle.key]} onChange={e => setEditForm({ ...editForm, [toggle.key]: e.target.checked })} />
+                                                <div className="w-9 h-5 bg-slate-300 dark:bg-slate-600 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-500"></div>
+                                            </label>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
                         </div>
                     )}
                     {targetRole === "Ofitsiant" && (
@@ -674,6 +786,21 @@ export default function UsersDynamicPage({ params }: { params: { type: string } 
                                         if (!editForm.acceptCash) perms = perms.filter(p => p !== 'acceptCash');
                                         if (editForm.canVoidOrder && !perms.includes('refunds')) perms.push('refunds');
                                         if (!editForm.canVoidOrder) perms = perms.filter(p => p !== 'refunds');
+                                    } else if (targetRole === "Kassir" || targetRole === "Menejer") {
+                                        // --- TO'LOV USULLARI ---
+                                        const toggle = (key: string, perm: string) => {
+                                            if ((editForm as any)[key] && !perms.includes(perm)) perms.push(perm);
+                                            if (!(editForm as any)[key]) perms = perms.filter(p => p !== perm);
+                                        };
+                                        toggle('acceptCash', 'acceptCash');
+                                        toggle('acceptCard', 'acceptCard');
+                                        toggle('acceptDebt', 'acceptDebt');
+                                        toggle('canDiscount', 'discounts');
+                                        toggle('canVoidOrder', 'canVoidOrder');
+                                        toggle('canRefund', 'canRefund');
+                                        toggle('canReprint', 'canReprint');
+                                        toggle('canCloseShift', 'canCloseShift');
+                                        toggle('canCashInOut', 'canCashInOut');
                                     }
                                     
                                     // Base permissions for all POS users
@@ -784,7 +911,14 @@ export default function UsersDynamicPage({ params }: { params: { type: string } 
                                                     printOrderCancellations: !!existingSettings.printOrderCancellations,
                                                     serviceFeePct: existingMeta.serviceFeePct ?? 10,
                                                     acceptCash: perms.includes('acceptCash'),
-                                                    canVoidOrder: perms.includes('refunds'),
+                                                    acceptCard: perms.includes('acceptCard') || (!perms.includes('acceptCash') && !perms.includes('acceptDebt')),
+                                                    acceptDebt: perms.includes('acceptDebt'),
+                                                    canDiscount: perms.includes('discounts') || perms.includes('canDiscount'),
+                                                    canVoidOrder: perms.includes('canVoidOrder') || perms.includes('refunds'),
+                                                    canRefund: perms.includes('canRefund'),
+                                                    canReprint: perms.includes('canReprint'),
+                                                    canCloseShift: perms.includes('canCloseShift') || (!perms.some(p => ['canCloseShift'].includes(p))),
+                                                    canCashInOut: perms.includes('canCashInOut'),
                                                     autoPrintReceipt: existingSettings.autoPrintReceipt ?? true,
                                                     canAuditInventory: perms.includes('inventory'),
                                                     receiveLowStockAlerts: perms.includes('stockEdit'),

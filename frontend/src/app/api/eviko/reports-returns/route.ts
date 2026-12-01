@@ -11,6 +11,8 @@ export async function GET(req: NextRequest) {
 
         const url = new URL(req.url);
         const tf = url.searchParams.get("timeframe") || "all";
+        const fromParam = url.searchParams.get("from");
+        const toParam = url.searchParams.get("to");
 
         let dayRefreshTime = "00:00";
         try {
@@ -25,7 +27,11 @@ export async function GET(req: NextRequest) {
         const base = getBusinessDayBounds(now, dayRefreshTime, true);
         let dateFilter: any = {};
 
-        if (tf === "today") {
+        if (fromParam && toParam) {
+            const from = new Date(fromParam); from.setHours(0, 0, 0, 0);
+            const to = new Date(toParam); to.setHours(23, 59, 59, 999);
+            dateFilter = { gte: from, lte: to };
+        } else if (tf === "today") {
             dateFilter = { gte: base.start, lte: base.end };
         } else if (tf === "week") {
             const startStr = new Date(base.start);
@@ -43,14 +49,70 @@ export async function GET(req: NextRequest) {
         
         const filterClause = Object.keys(dateFilter).length > 0 ? dateFilter : undefined;
 
-        const returns = await prisma.inventoryExpenditure.findMany({
-            where: { tenantId: session.tenantId, reason: "return", createdAt: filterClause },
+        // 1. Real Customer Sales Returns
+        const salesReturns = await (prisma as any).salesReturn.findMany({
+            where: { tenantId: session.tenantId, ...(filterClause ? { createdAt: filterClause } : {}) },
+            include: {
+                transaction: {
+                    select: {
+                        id: true,
+                        method: true,
+                        amount: true,
+                        customer: { select: { name: true, phone: true } },
+                    }
+                },
+                items: true,
+            },
+            orderBy: { createdAt: "desc" }
+        });
+
+        // 2. Cart Cancellations / Legacy Expenditures
+        const cartCancellations = await prisma.inventoryExpenditure.findMany({
+            where: {
+                tenantId: session.tenantId,
+                reason: { in: ["return", "order_cancellation", "damaged_return"] },
+                ...(filterClause ? { createdAt: filterClause } : {})
+            },
             include: { product: true },
             orderBy: { createdAt: 'desc' }
         });
 
-        return NextResponse.json({ returns });
+        // Backward compatibility: format salesReturns into flat format for reports table if needed
+        const formattedReturns = (salesReturns as any[]).flatMap((sr: any) =>
+            (sr.items || []).map((item: any) => ({
+                id: item.id,
+                returnNumber: sr.returnNumber,
+                transactionId: sr.transactionId,
+                date: sr.createdAt,
+                productName: item.name,
+                quantity: item.quantity,
+                amount: item.total,
+                refundMethod: sr.refundMethod,
+                reason: sr.reason || "Mijozdan qaytaruv",
+                employee: sr.staffName || "Kassir",
+                customerName: sr.transaction?.customer?.name || "Oddiy mijoz",
+                restocked: item.restock,
+            }))
+        );
+
+        return NextResponse.json({
+            salesReturns,
+            cartCancellations,
+            returns: formattedReturns.length > 0 ? formattedReturns : cartCancellations.map((c: any) => ({
+                id: c.id,
+                date: c.createdAt,
+                productName: c.productName,
+                quantity: c.quantity,
+                amount: c.totalCost || (c.quantity * (c.product?.sellingPrice || 0)),
+                reason: c.reason === "order_cancellation" ? "Savatdan bekor qilingan" : "Qaytarilgan",
+                employee: c.employee || "Noma'lum",
+                customerName: "-",
+                restocked: false,
+            })),
+            totalSalesRefunded: (salesReturns as any[]).reduce((s: number, r: any) => s + (r.totalAmount || 0), 0),
+        });
     } catch (e: any) {
+        console.error("[GET /api/eviko/reports-returns]", e);
         return NextResponse.json({ error: "Server error", details: e.message }, { status: 500 });
     }
 }

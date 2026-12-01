@@ -2,7 +2,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/backend/db";
 import { verifyPassword, getSession } from "@/lib/backend/auth";
-import { jwtVerify } from "jose";
+import { jwtVerify, SignJWT } from "jose";
 import { JWT_SECRET } from "@/lib/backend/jwt";
 
 async function getCallerTenantId(request: NextRequest): Promise<string | null> {
@@ -17,6 +17,11 @@ async function getCallerTenantId(request: NextRequest): Promise<string | null> {
             if (payload.tenantId) return payload.tenantId as string;
         } catch {}
     }
+    // Lokal monoblok serveri (bitta tenant bo'lsa)
+    try {
+        const singleTenant = await prisma.tenant.findFirst();
+        if (singleTenant) return singleTenant.id;
+    } catch {}
     return null;
 }
 
@@ -62,7 +67,14 @@ export async function POST(request: NextRequest) {
 
         // Extract printerIp stored in phone field JSON (used by all roles)
         let printerIp = "";
-        try { const p: any = staff.phone || {}; printerIp = p.printerIp || ""; } catch {}
+        let autoPrintReceipt = true;
+        try { 
+            const ph: any = typeof staff.phone === "string" && staff.phone.startsWith("{") 
+                ? JSON.parse(staff.phone) 
+                : (staff.phone || {});
+            printerIp = ph.printerIp || "";
+            autoPrintReceipt = ph.autoPrintReceipt !== false;
+        } catch {}
 
         let serviceFeePct = 0;
         let meta: any = {};
@@ -85,6 +97,20 @@ export async function POST(request: NextRequest) {
             });
         }
 
+        let token = "";
+        try {
+            token = await new SignJWT({
+                staffId: staff.id,
+                tenantId: staff.tenantId,
+                role: staff.role,
+                name: staff.name,
+            })
+                .setProtectedHeader({ alg: "HS256" })
+                .setIssuedAt()
+                .setExpirationTime("30d")
+                .sign(JWT_SECRET);
+        } catch {}
+
         const safeStaff = {
             id: staff.id,
             name: staff.name,
@@ -93,8 +119,10 @@ export async function POST(request: NextRequest) {
             username: staff.username,
             permissions: staff.permissions || [],
             printerIp,
+            autoPrintReceipt,
             serviceFeePct,
             sessionToken,
+            token,
         };
 
         return NextResponse.json({

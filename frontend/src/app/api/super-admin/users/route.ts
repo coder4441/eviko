@@ -80,7 +80,8 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ error: "Barcha majburiy maydonlarni to'ldiring" }, { status: 400 });
         }
 
-        const normalizedPhone = data.phone.replace(/\s+/g, "");
+        const digits = data.phone.replace(/\D/g, "");
+        const normalizedPhone = digits.length >= 9 ? "+998" + digits.slice(-9) : (data.phone.startsWith("+") ? data.phone : "+" + data.phone);
         const existing = await prisma.platformUser.findUnique({ where: { phone: normalizedPhone } });
         if (existing) {
             return NextResponse.json({ error: "Bu telefon raqam allaqachon ro'yxatdan o'tgan" }, { status: 400 });
@@ -136,7 +137,8 @@ export async function PUT(req: NextRequest) {
             return NextResponse.json({ error: "Barcha majburiy maydonlarni to'ldiring" }, { status: 400 });
         }
 
-        const normalizedPhone = phone.replace(/\s+/g, "");
+        const digits = phone.replace(/\D/g, "");
+        const normalizedPhone = digits.length >= 9 ? "+998" + digits.slice(-9) : (phone.startsWith("+") ? phone : "+" + phone);
         const existing = await prisma.platformUser.findUnique({ where: { phone: normalizedPhone } });
         if (existing && existing.id !== id) {
             return NextResponse.json({ error: "Bu telefon raqam allaqachon boshqa foydalanuvchida ro'yxatdan o'tgan" }, { status: 400 });

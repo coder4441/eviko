@@ -2,15 +2,18 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import {
     Bell, Globe, ChevronDown, Search, LogOut,
     Building2, Check, Settings, Eye, EyeOff, X, Lock, KeyRound, CheckCircle2, AlertCircle, Printer,
-    Trash2, AlertTriangle, ShieldAlert, Menu
+    Trash2, AlertTriangle, ShieldAlert, Menu, LayoutGrid, CreditCard, UtensilsCrossed, Tv, Smartphone,
+    Bike, Warehouse, CalendarCheck, Package, ShoppingBag, BarChart3, Users, DollarSign, QrCode, Star
 } from "lucide-react";
 import { useLang } from "@/lib/LangContext";
 import { useFrontendStore } from "@/lib/frontend/store";
 import { mockBranches } from "@/lib/mockData";
 import clsx from "clsx";
+import Eviko3DLogo from "@/components/ui/Eviko3DLogo";
 
 const languages = [
     { code: "uz", label: "O'zbekcha", flag: "🇺🇿" },
@@ -32,6 +35,7 @@ export default function Header({ onMobileMenuOpen }: { onMobileMenuOpen?: () => 
     const { user } = useFrontendStore();
     const [showLang, setShowLang] = useState(false);
     const [showNotif, setShowNotif] = useState(false);
+    const [showModules, setShowModules] = useState(false);
     const [selectedBranch, setSelectedBranch] = useState(mockBranches[0]);
     const [showBranch, setShowBranch] = useState(false);
     const [notifications, setNotifications] = useState<AppNotification[]>([]);
@@ -58,14 +62,10 @@ export default function Header({ onMobileMenuOpen }: { onMobileMenuOpen?: () => 
 
     return (
         <>
-            <header className="h-16 flex items-center justify-between px-4 md:px-6 bg-surface-card border-b border-surface-border flex-shrink-0 relative">
-                {/* Center: Logo (Absolute) */}
-                <div className="absolute left-1/2 -translate-x-1/2 pointer-events-none">
-                    <div className="animate-fade-in flex items-center gap-2">
-                        <span className="font-black text-[22px] md:text-[26px] tracking-wider text-slate-800 uppercase">
-                            EVIKO<span className="text-blue-600"> POS</span>
-                        </span>
-                    </div>
+            <header className="h-16 flex items-center justify-between px-4 md:px-6 bg-surface-card border-b border-surface-border flex-shrink-0 relative shadow-sm">
+                {/* Center: Logo (Absolute) with 3D Animated Icon */}
+                <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 flex items-center justify-center">
+                    <Eviko3DLogo size="sm" />
                 </div>
                 {/* Left: Hamburger (mobile) + Branch selector + Search */}
                 <div className="flex items-center gap-2 md:gap-4">
@@ -118,6 +118,132 @@ export default function Header({ onMobileMenuOpen }: { onMobileMenuOpen?: () => 
 
                 {/* Right: Actions */}
                 <div className="flex items-center gap-2">
+
+                    {/* Barcha modullar (App Launcher Grid) */}
+                    <div className="relative">
+                        <button
+                            onClick={() => { setShowModules(!showModules); setShowLang(false); setShowNotif(false); setShowBranch(false); }}
+                            className={clsx(
+                                "p-2 rounded-xl text-slate-500 hover:text-slate-800 hover:bg-surface-elevated transition-all border border-surface-border",
+                                showModules && "bg-surface-elevated text-blue-600 border-blue-300"
+                            )}
+                            title="Barcha bo'limlar va modullar"
+                        >
+                            <LayoutGrid size={18} />
+                        </button>
+                        {showModules && (
+                            <div className="absolute top-full mt-2 right-0 w-80 sm:w-96 bg-white rounded-2xl shadow-2xl border border-slate-200/90 p-3 z-50 animate-fade-in">
+                                <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100">
+                                    <p className="text-xs font-black text-slate-800 uppercase tracking-wider">
+                                        EVIKO Bo'limlari
+                                    </p>
+                                    <span className="text-[10px] font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full">
+                                        Tezkor o'tish
+                                    </span>
+                                </div>
+                                <div className="grid grid-cols-3 gap-2">
+                                    <Link
+                                        href="/eviko/qr-menu"
+                                        onClick={() => setShowModules(false)}
+                                        className="flex flex-col items-center gap-1.5 p-2.5 rounded-xl bg-rose-50/70 hover:bg-rose-100/70 text-rose-700 border border-rose-100 transition-all text-center group"
+                                    >
+                                        <div className="w-8 h-8 rounded-lg bg-rose-600 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
+                                            <QrCode size={16} />
+                                        </div>
+                                        <span className="text-[11px] font-bold leading-tight">QR Menyu</span>
+                                    </Link>
+
+                                    <Link
+                                        href="/kds"
+                                        onClick={() => setShowModules(false)}
+                                        className="flex flex-col items-center gap-1.5 p-2.5 rounded-xl bg-amber-50/70 hover:bg-amber-100/70 text-amber-700 border border-amber-100 transition-all text-center group"
+                                    >
+                                        <div className="w-8 h-8 rounded-lg bg-amber-600 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
+                                            <UtensilsCrossed size={16} />
+                                        </div>
+                                        <span className="text-[11px] font-bold leading-tight">KDS Oshxona</span>
+                                    </Link>
+
+                                    <Link
+                                        href="/tv"
+                                        onClick={() => setShowModules(false)}
+                                        className="flex flex-col items-center gap-1.5 p-2.5 rounded-xl bg-purple-50/70 hover:bg-purple-100/70 text-purple-700 border border-purple-100 transition-all text-center group"
+                                    >
+                                        <div className="w-8 h-8 rounded-lg bg-purple-600 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
+                                            <Tv size={16} />
+                                        </div>
+                                        <span className="text-[11px] font-bold leading-tight">TV Monitor</span>
+                                    </Link>
+
+                                    <Link
+                                        href="/mobile/waiter"
+                                        onClick={() => setShowModules(false)}
+                                        className="flex flex-col items-center gap-1.5 p-2.5 rounded-xl bg-emerald-50/70 hover:bg-emerald-100/70 text-emerald-700 border border-emerald-100 transition-all text-center group"
+                                    >
+                                        <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
+                                            <Smartphone size={16} />
+                                        </div>
+                                        <span className="text-[11px] font-bold leading-tight">Ofitsiant</span>
+                                    </Link>
+
+                                    <Link
+                                        href="/eviko/feedback"
+                                        onClick={() => setShowModules(false)}
+                                        className="flex flex-col items-center gap-1.5 p-2.5 rounded-xl bg-amber-50/70 hover:bg-amber-100/70 text-amber-700 border border-amber-100 transition-all text-center group"
+                                    >
+                                        <div className="w-8 h-8 rounded-lg bg-amber-500 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
+                                            <Star size={16} />
+                                        </div>
+                                        <span className="text-[11px] font-bold leading-tight">Fikrlar</span>
+                                    </Link>
+
+                                    <Link
+                                        href="/eviko/yetkazish"
+                                        onClick={() => setShowModules(false)}
+                                        className="flex flex-col items-center gap-1.5 p-2.5 rounded-xl bg-cyan-50/70 hover:bg-cyan-100/70 text-cyan-700 border border-cyan-100 transition-all text-center group"
+                                    >
+                                        <div className="w-8 h-8 rounded-lg bg-cyan-600 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
+                                            <Bike size={16} />
+                                        </div>
+                                        <span className="text-[11px] font-bold leading-tight">Dostavka</span>
+                                    </Link>
+
+                                    <Link
+                                        href="/eviko/ombor/qoldiqlar"
+                                        onClick={() => setShowModules(false)}
+                                        className="flex flex-col items-center gap-1.5 p-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 transition-all text-center group"
+                                    >
+                                        <div className="w-8 h-8 rounded-lg bg-slate-700 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
+                                            <Warehouse size={16} />
+                                        </div>
+                                        <span className="text-[11px] font-bold leading-tight">Ombor</span>
+                                    </Link>
+
+                                    <Link
+                                        href="/eviko/reports"
+                                        onClick={() => setShowModules(false)}
+                                        className="flex flex-col items-center gap-1.5 p-2.5 rounded-xl bg-rose-50/70 hover:bg-rose-100/70 text-rose-700 border border-rose-100 transition-all text-center group"
+                                    >
+                                        <div className="w-8 h-8 rounded-lg bg-rose-600 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
+                                            <BarChart3 size={16} />
+                                        </div>
+                                        <span className="text-[11px] font-bold leading-tight">Hisobotlar</span>
+                                    </Link>
+
+                                    <Link
+                                        href="/settings"
+                                        onClick={() => setShowModules(false)}
+                                        className="flex flex-col items-center gap-1.5 p-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 transition-all text-center group"
+                                    >
+                                        <div className="w-8 h-8 rounded-lg bg-slate-600 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
+                                            <Settings size={16} />
+                                        </div>
+                                        <span className="text-[11px] font-bold leading-tight">Sozlamalar</span>
+                                    </Link>
+                                </div>
+                            </div>
+                        )}
+                    </div>
 
                     {/* Language */}
                     <div className="relative">

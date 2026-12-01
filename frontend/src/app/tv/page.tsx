@@ -133,16 +133,16 @@ export default function TVQueuePage() {
 
                 {/* Status pills */}
                 <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "9px", padding: "9px 18px", borderRadius: "12px", background: "#fffbeb", border: "1.5px solid #fde68a" }}>
-                        <div style={{ width: "8px", height: "8px", borderRadius: "50%", background: "#f59e0b", boxShadow: "0 0 8px rgba(245,158,11,0.7)", animation: "pulse-dot 2s ease-in-out infinite" }} />
-                        <span style={{ color: "#92400e", fontWeight: 800, fontSize: "13px", textTransform: "uppercase", letterSpacing: "0.1em" }}>Tayyorlanmoqda</span>
-                        <span style={{ background: "#fef3c7", color: "#92400e", width: "26px", height: "26px", borderRadius: "8px", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 900, fontSize: "14px" }}>{preparing.length}</span>
+                    <div style={{ display: "flex", alignItems: "center", gap: "9px", padding: "9px 18px", borderRadius: "12px", background: "#dc2626", border: "1.5px solid #b91c1c" }}>
+                        <div style={{ width: "8px", height: "8px", borderRadius: "50%", background: "#fca5a5", boxShadow: "0 0 8px rgba(252,165,165,0.9)", animation: "pulse-dot 2s ease-in-out infinite" }} />
+                        <span style={{ color: "#fff", fontWeight: 800, fontSize: "13px", textTransform: "uppercase", letterSpacing: "0.1em" }}>Tayyorlanmoqda</span>
+                        <span style={{ background: "#b91c1c", color: "#fff", width: "26px", height: "26px", borderRadius: "8px", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 900, fontSize: "14px" }}>{preparing.length}</span>
                     </div>
                     <div style={{ width: "1px", height: "30px", background: "#e2e8f0" }} />
-                    <div style={{ display: "flex", alignItems: "center", gap: "9px", padding: "9px 18px", borderRadius: "12px", background: "#f0fdf4", border: "1.5px solid #bbf7d0" }}>
-                        <div style={{ width: "8px", height: "8px", borderRadius: "50%", background: "#22c55e", boxShadow: "0 0 8px rgba(34,197,94,0.7)", animation: "pulse-dot 2s ease-in-out infinite" }} />
-                        <span style={{ color: "#14532d", fontWeight: 800, fontSize: "13px", textTransform: "uppercase", letterSpacing: "0.1em" }}>Tayyor!</span>
-                        <span style={{ background: "#dcfce7", color: "#14532d", width: "26px", height: "26px", borderRadius: "8px", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 900, fontSize: "14px" }}>{ready.length}</span>
+                    <div style={{ display: "flex", alignItems: "center", gap: "9px", padding: "9px 18px", borderRadius: "12px", background: "#16a34a", border: "1.5px solid #15803d" }}>
+                        <div style={{ width: "8px", height: "8px", borderRadius: "50%", background: "#86efac", boxShadow: "0 0 8px rgba(134,239,172,0.9)", animation: "pulse-dot 2s ease-in-out infinite" }} />
+                        <span style={{ color: "#fff", fontWeight: 800, fontSize: "13px", textTransform: "uppercase", letterSpacing: "0.1em" }}>Tayyor!</span>
+                        <span style={{ background: "#15803d", color: "#fff", width: "26px", height: "26px", borderRadius: "8px", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 900, fontSize: "14px" }}>{ready.length}</span>
                     </div>
                 </div>
 
@@ -169,23 +169,23 @@ export default function TVQueuePage() {
 
                 {/* LEFT — Tayyorlanmoqda */}
                 <div style={{ display: "flex", flexDirection: "column", borderRight: "1.5px solid #e2e8f0" }}>
-                    <div style={{ padding: "14px 24px", background: "#fffbeb", borderBottom: "1.5px solid #fde68a", flexShrink: 0 }}>
+                    <div style={{ padding: "14px 24px", background: "#dc2626", borderBottom: "1.5px solid #b91c1c", flexShrink: 0 }}>
                         <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                            <div style={{ width: "10px", height: "10px", borderRadius: "50%", background: "#f59e0b", boxShadow: "0 0 10px rgba(245,158,11,0.6)", animation: "pulse-dot 2s ease-in-out infinite" }} />
-                            <span style={{ color: "#92400e", fontWeight: 900, fontSize: "15px", letterSpacing: "0.15em", textTransform: "uppercase" }}>Tayyorlanmoqda</span>
+                            <div style={{ width: "10px", height: "10px", borderRadius: "50%", background: "#fca5a5", boxShadow: "0 0 10px rgba(252,165,165,0.8)", animation: "pulse-dot 2s ease-in-out infinite" }} />
+                            <span style={{ color: "#fff", fontWeight: 900, fontSize: "15px", letterSpacing: "0.15em", textTransform: "uppercase" }}>Tayyorlanmoqda</span>
                         </div>
                     </div>
-                    <div style={{ flex: 1, overflowY: "auto", padding: "20px", background: "#fffdf5" }}>
+                    <div style={{ flex: 1, overflowY: "auto", padding: "20px", background: "#fff5f5" }}>
                         {preparing.length === 0 ? (
-                            <div style={{ height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "14px", opacity: 0.35 }}>
+                            <div style={{ height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "14px", opacity: 0.45 }}>
                                 <span style={{ fontSize: "72px" }}>⏳</span>
-                                <p style={{ color: "#d97706", fontWeight: 900, fontSize: "16px", letterSpacing: "0.2em", textTransform: "uppercase", margin: 0 }}>Hozircha yo'q</p>
+                                <p style={{ color: "#dc2626", fontWeight: 900, fontSize: "16px", letterSpacing: "0.2em", textTransform: "uppercase", margin: 0 }}>Hozircha yo'q</p>
                             </div>
                         ) : (
                             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(120px, 1fr))", gap: "12px", alignContent: "start" }}>
                                 {preparing.map(num => (
-                                    <div key={num} style={{ aspectRatio: "1", borderRadius: "20px", background: "#fff", border: "2px solid #fde68a", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 2px 12px rgba(245,158,11,0.1)", animation: "appear 0.3s ease" }}>
-                                        <span style={{ fontSize: "clamp(32px,4.5vw,56px)", fontWeight: 900, color: "#d97706", fontVariantNumeric: "tabular-nums", lineHeight: 1 }}>{num}</span>
+                                    <div key={num} style={{ aspectRatio: "1", borderRadius: "20px", background: "#fff", border: "2.5px solid #fca5a5", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 2px 12px rgba(220,38,38,0.12)", animation: "appear 0.3s ease" }}>
+                                        <span style={{ fontSize: "clamp(32px,4.5vw,56px)", fontWeight: 900, color: "#dc2626", fontVariantNumeric: "tabular-nums", lineHeight: 1 }}>{num}</span>
                                     </div>
                                 ))}
                             </div>
@@ -195,15 +195,15 @@ export default function TVQueuePage() {
 
                 {/* RIGHT — Tayyor */}
                 <div style={{ display: "flex", flexDirection: "column" }}>
-                    <div style={{ padding: "14px 24px", background: "#f0fdf4", borderBottom: "1.5px solid #bbf7d0", flexShrink: 0 }}>
+                    <div style={{ padding: "14px 24px", background: "#16a34a", borderBottom: "1.5px solid #15803d", flexShrink: 0 }}>
                         <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                            <div style={{ width: "10px", height: "10px", borderRadius: "50%", background: "#22c55e", boxShadow: "0 0 10px rgba(34,197,94,0.6)", animation: "pulse-dot 2s ease-in-out infinite" }} />
-                            <span style={{ color: "#14532d", fontWeight: 900, fontSize: "15px", letterSpacing: "0.15em", textTransform: "uppercase" }}>Tayyor — Oling!</span>
+                            <div style={{ width: "10px", height: "10px", borderRadius: "50%", background: "#86efac", boxShadow: "0 0 10px rgba(134,239,172,0.8)", animation: "pulse-dot 2s ease-in-out infinite" }} />
+                            <span style={{ color: "#fff", fontWeight: 900, fontSize: "15px", letterSpacing: "0.15em", textTransform: "uppercase" }}>Tayyor — Oling!</span>
                         </div>
                     </div>
-                    <div style={{ flex: 1, overflowY: "auto", padding: "20px", background: "#f7fffe" }}>
+                    <div style={{ flex: 1, overflowY: "auto", padding: "20px", background: "#f0fff4" }}>
                         {ready.length === 0 ? (
-                            <div style={{ height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "14px", opacity: 0.35 }}>
+                            <div style={{ height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "14px", opacity: 0.45 }}>
                                 <span style={{ fontSize: "72px" }}>✅</span>
                                 <p style={{ color: "#16a34a", fontWeight: 900, fontSize: "16px", letterSpacing: "0.2em", textTransform: "uppercase", margin: 0 }}>Kutilmoqda...</p>
                             </div>
@@ -216,29 +216,29 @@ export default function TVQueuePage() {
                                         <div key={num} style={{
                                             aspectRatio: "1",
                                             borderRadius: "24px",
-                                            background: isNewest ? "linear-gradient(135deg, #dcfce7 0%, #bbf7d0 100%)" : "#fff",
-                                            border: isNewest ? "2.5px solid #22c55e" : "2px solid #bbf7d0",
+                                            background: isNewest ? "linear-gradient(135deg, #16a34a 0%, #15803d 100%)" : "#fff",
+                                            border: isNewest ? "2.5px solid #15803d" : "2.5px solid #86efac",
                                             display: "flex",
                                             alignItems: "center",
                                             justifyContent: "center",
                                             position: "relative",
-                                            boxShadow: isNewest ? "0 6px 30px rgba(22,163,74,0.2)" : "0 2px 10px rgba(22,163,74,0.07)",
+                                            boxShadow: isNewest ? "0 6px 30px rgba(22,163,74,0.35)" : "0 2px 10px rgba(22,163,74,0.12)",
                                             animation: isNewest ? "glow-green 2s ease-in-out infinite" : (justAdded ? "appear 0.3s ease" : "none"),
                                             transform: justAdded && !isNewest ? "scale(1.03)" : "scale(1)",
                                             transition: "transform 0.4s ease",
                                         }}>
                                             {isNewest && (
-                                                <div style={{ position: "absolute", inset: 0, borderRadius: "24px", border: "2px solid rgba(34,197,94,0.5)", animation: "ping 1.6s ease-in-out infinite" }} />
+                                                <div style={{ position: "absolute", inset: 0, borderRadius: "24px", border: "2px solid rgba(134,239,172,0.7)", animation: "ping 1.6s ease-in-out infinite" }} />
                                             )}
                                             {isNewest && (
-                                                <div style={{ position: "absolute", top: "-13px", left: "50%", background: "linear-gradient(135deg, #16a34a, #22c55e)", color: "#fff", fontSize: "10px", fontWeight: 900, padding: "4px 12px", borderRadius: "20px", letterSpacing: "0.12em", textTransform: "uppercase", boxShadow: "0 4px 12px rgba(22,163,74,0.35)", animation: "bounce-badge 1.5s ease-in-out infinite", whiteSpace: "nowrap" }}>
+                                                <div style={{ position: "absolute", top: "-13px", left: "50%", background: "linear-gradient(135deg, #15803d, #16a34a)", color: "#fff", fontSize: "10px", fontWeight: 900, padding: "4px 12px", borderRadius: "20px", letterSpacing: "0.12em", textTransform: "uppercase", boxShadow: "0 4px 12px rgba(22,163,74,0.4)", animation: "bounce-badge 1.5s ease-in-out infinite", whiteSpace: "nowrap" }}>
                                                     YANGI!
                                                 </div>
                                             )}
                                             <span style={{
                                                 fontSize: isNewest ? "clamp(48px,7vw,84px)" : "clamp(40px,5.5vw,68px)",
                                                 fontWeight: 900,
-                                                color: isNewest ? "#14532d" : "#16a34a",
+                                                color: isNewest ? "#fff" : "#16a34a",
                                                 fontVariantNumeric: "tabular-nums",
                                                 lineHeight: 1,
                                                 position: "relative",

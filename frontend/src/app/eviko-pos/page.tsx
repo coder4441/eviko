@@ -4,11 +4,13 @@ import { useState, useEffect, useMemo, useCallback, memo, createContext, useCont
 import { useRouter } from "next/navigation";
 import {
     UtensilsCrossed, Package, Bike, Users, Clock, Loader,
-    Plus, Minus, Receipt, X, CreditCard, Banknote,
-    Search, CheckCircle, Check, RefreshCw, Printer,
+    Plus, Minus, Receipt, X, CreditCard, Banknote, Smartphone,
+    Search, CheckCircle, Check, RefreshCw, Printer, RotateCcw,
     ShoppingBag, Lock, Phone, MapPin, User, Calendar,
-    Sun, ChevronLeft, TrendingUp, BarChart2, ImageIcon
+    Sun, Moon, ChevronLeft, TrendingUp, BarChart2, ImageIcon,
+    Wifi, QrCode, Copy
 } from "lucide-react";
+import { QRCodeSVG } from "qrcode.react";
 
 // POS Backgrounds
 const POS_BACKGROUNDS = [
@@ -35,9 +37,18 @@ const POS_BACKGROUNDS = [
 import { useStore, SmartTable } from "@/lib/store";
 import { PhoneInput } from "@/components/ui/PhoneInput";
 
-import AttendanceWidget from "@/components/AttendanceWidget";
 import LockScreensaver from "./LockScreensaver";
 import MinimizeButton from "./MinimizeButton";
+import ReceiptsRefundModal from "./ReceiptsRefundModal";
+import {
+    saveMasterCache,
+    getMasterCache,
+    addOfflineOrder,
+    getPendingOrdersCount,
+    getPendingOfflineOrders,
+    markOfflineOrdersSynced,
+    clearSyncedOfflineOrders,
+} from "@/lib/offlineStorage";
 
 const fmt = (n: number) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
 const fmtSec = () => new Date().toLocaleTimeString("uz-UZ", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -91,26 +102,40 @@ const T: Record<string, Record<Lang, string>> = {
     qtyEnter:       { uz: "Miqdor kiriting...",     ru: "Введите количество..." },
     price:          { uz: "Narx",                   ru: "Цена" },
     orderConfirmed: { uz: "Zakaz qabul qilindi! ✅", ru: "Заказ принят! ✅" },
+    uiStyle:        { uz: "Interfeys uslubi",        ru: "Стиль интерфейса" },
+    classicMode:    { uz: "Klassik rejim",          ru: "Классический режим" },
+    standardMode:   { uz: "Oddiy rejim",            ru: "Обычный режим" },
+    nightMode:      { uz: "Tungi rejim",            ru: "Ночной режим" },
+    dayMode:        { uz: "Kunduzgi rejim",         ru: "Дневной режим" },
+    dailyReport:    { uz: "Kunlik otchot (Hisobot)",ru: "Дневной отчет" },
+    refundReceipts: { uz: "Cheklar & Qaytaruv (Vozvrat)", ru: "Чеки и возврат" },
+    openShift:      { uz: "Smenani ochish",         ru: "Открыть смену" },
+    closeShift:     { uz: "Smenani yopish (Z-Otchyot)", ru: "Закрыть смену (Z-отчет)" },
+    myOrders:       { uz: "Mening buyurtmalarim (Zakazlar)", ru: "Мои заказы" },
+    printerSettings:{ uz: "Printer sozlamalari",    ru: "Настройки принтера" },
+    techSupport:    { uz: "Tex yordam",             ru: "Техподдержка" },
+    changeBg:       { uz: "Orqa fonni tanlash",     ru: "Выбор фона" },
 };
 const t = (key: string, lang: Lang) => T[key]?.[lang] ?? T[key]?.uz ?? key;
 
 // ─── Pos Settings Context ────────────────────────────────────────────────────────
-interface PosCtx { lang: Lang; dark: boolean; }
-const PosCtx = createContext<PosCtx>({ lang: "uz", dark: false });
+export type PosUiMode = "classic" | "rkeeper";
+interface PosCtx { lang: Lang; dark: boolean; uiMode: PosUiMode; setUiMode: (m: PosUiMode) => void; }
+const PosCtx = createContext<PosCtx>({ lang: "uz", dark: false, uiMode: "rkeeper", setUiMode: () => {} });
 const usePos = () => useContext(PosCtx);
 
 // ─── Theme helpers ────────────────────────────────────────────────────────────────
 const th = {
-    bg:        (d: boolean) => d ? "bg-gradient-to-br from-slate-900 to-blue-950 text-slate-200" : "bg-slate-50 text-slate-800",
+    bg:        (d: boolean) => d ? "bg-gradient-to-br from-slate-900 to-blue-950 text-slate-100" : "bg-slate-50 text-slate-800",
     card:      (d: boolean) => d ? "bg-slate-900/60 backdrop-blur-md border border-white/5 shadow-xl shadow-black/20 text-white" : "bg-white/80 backdrop-blur-md border border-slate-200 shadow-sm text-slate-800",
-    header:    (d: boolean) => d ? "bg-slate-950/90 backdrop-blur-md border-white/5" : "bg-white/90 backdrop-blur-md border-slate-200 z-30",
+    header:    (d: boolean) => d ? "bg-slate-950 border-slate-800" : "bg-white/90 backdrop-blur-md border-slate-200 z-30",
     input:     (d: boolean) => d ? "bg-slate-800/80 text-white placeholder-slate-500 border border-white/5 focus:border-sky-500 focus:ring-1 focus:ring-sky-500" : "bg-white/80 text-[#0078d7] placeholder-slate-400 border border-transparent focus:border-white focus:ring-2 focus:ring-white/50",
-    sub:       (d: boolean) => d ? "text-slate-400" : "text-slate-500",
-    tabInact:  (d: boolean) => d ? "bg-slate-800/80 backdrop-blur-sm text-slate-100 hover:bg-slate-700 font-bold border border-slate-700" : "bg-slate-100/80 backdrop-blur-sm text-slate-900 hover:bg-slate-200 font-bold shadow-sm",
-    panel:     (d: boolean) => d ? "bg-slate-900/60 backdrop-blur-xl text-slate-100" : "bg-sky-50/70 backdrop-blur-xl text-slate-800",
+    sub:       (d: boolean) => d ? "text-slate-300" : "text-slate-500",
+    tabInact:  (d: boolean) => d ? "bg-slate-800 text-slate-100 hover:bg-slate-700 font-bold border border-slate-700" : "bg-slate-100/80 backdrop-blur-sm text-slate-900 hover:bg-slate-200 font-bold shadow-sm",
+    panel:     (d: boolean) => d ? "bg-[#080f1c] backdrop-blur-xl text-slate-100" : "bg-sky-50/70 backdrop-blur-xl text-slate-800",
     row:       (d: boolean) => d ? "bg-white/5" : "bg-slate-50/60",
-    border:    (d: boolean) => d ? "border-white/5 transition-colors" : "border-slate-200 transition-colors",
-    label:     (d: boolean) => d ? "text-slate-200" : "text-slate-800 font-bold",
+    border:    (d: boolean) => d ? "border-white/10 transition-colors" : "border-slate-200 transition-colors",
+    label:     (d: boolean) => d ? "text-slate-100" : "text-slate-800 font-bold",
 };
 
 // ─── Print yuborish: Electron'da LOKAL serverga, aks holda HTTP ───────────────────────────
@@ -194,7 +219,7 @@ const printKitchenReceipt = async (items: {item:any; qty:number}[], tableName: s
 
 
 // ─── Pay Modal ─────────────────────────────────────────────────────────────────
-interface MenuItem { id: string; name: string; categoryId: string; price: number; inStock: boolean; image?: string | null; stock?: number; unit?: string; printerIp?: string | null; isSetMenu?: boolean; modifiers?: any[]; }
+interface MenuItem { id: string; name: string; categoryId: string; price: number; inStock: boolean; image?: string | null; stock?: number; unit?: string; printerIp?: string | null; isSetMenu?: boolean; modifiers?: any[]; barcode?: string | null; }
 interface MenuCategory { id: string; name: string; }
 interface CartItem { item: MenuItem; qty: number; selectedModifiers?: Record<string, any>; isSaboy?: boolean; shotId?: number; }
 
@@ -202,15 +227,82 @@ interface CartItem { item: MenuItem; qty: number; selectedModifiers?: Record<str
 interface Shot { id: number; label: string; cart: CartItem[]; isPaid: boolean; paymentMethod?: string; }
 interface TableShotState { shots: Shot[]; activeShot: number; }
 
-function PayModal({ total, onPay, onClose, loading, servicePct = 0 }: { total: number; onPay: (m: string, customerId?: string, payments?: {method: string; amount: number}[]) => void; onClose: () => void; loading: boolean; servicePct?: number }) {
+// Helper functions for payment methods
+function getPaymentMethodIcon(name: string, type?: string) {
+    const n = (name || "").toLowerCase();
+    const t = (type || "").toLowerCase();
+    if (t === "debt" || n.includes("qarz") || n.includes("nasiya")) return Users;
+    if (t === "cash" || n.includes("naqd") || n.includes("cash") || n.includes("pul")) return Banknote;
+    if (n.includes("click") || n.includes("payme") || n.includes("uzum") || n.includes("app") || n.includes("phone") || n.includes("qr")) return Smartphone;
+    return CreditCard;
+}
+
+function checkIsCashMethod(name: string, type?: string) {
+    const n = (name || "").toLowerCase();
+    const t = (type || "").toLowerCase();
+    return t === "cash" || n.includes("naqd") || n === "cash";
+}
+
+function checkIsDebtMethod(name: string, type?: string) {
+    const n = (name || "").toLowerCase();
+    const t = (type || "").toLowerCase();
+    return t === "debt" || n.includes("qarz") || n.includes("nasiya");
+}
+
+function PayModal({ total, onPay, onClose, loading, servicePct = 0, canPayCash = true, canPayCard = true, canPayDebt = true }: { total: number; onPay: (m: string, customerId?: string, payments?: {method: string; amount: number}[]) => void; onClose: () => void; loading: boolean; servicePct?: number; canPayCash?: boolean; canPayCard?: boolean; canPayDebt?: boolean }) {
     const { lang, dark } = usePos();
-    const [method, setMethod] = useState("cash");
+
+    // Payment methods derived STRICTLY from Admin Panel settings
+    const configuredList = _menuCache?.paymentMethods;
+    const METHODS = useMemo(() => {
+        let list;
+        if (Array.isArray(configuredList) && configuredList.length > 0) {
+            list = configuredList.map((m: any) => ({
+                id: m.id || m.name,
+                label: m.name,
+                icon: getPaymentMethodIcon(m.name, m.type),
+                isCash: checkIsCashMethod(m.name, m.type),
+                isDebt: checkIsDebtMethod(m.name, m.type),
+            }));
+        } else {
+            list = [
+                { id: "cash", label: "Naqd", icon: Banknote, isCash: true, isDebt: false },
+                { id: "card", label: "Plastik karta", icon: CreditCard, isCash: false, isDebt: false },
+                { id: "qarz", label: "Qarzga yopish", icon: Users, isCash: false, isDebt: true },
+            ];
+        }
+        // Kassir ruxsatiga qarab filterlash
+        return list.filter(m => {
+            if (m.isCash) return canPayCash;
+            if (m.isDebt) return canPayDebt;
+            return canPayCard; // karta va boshqalar
+        });
+    }, [configuredList, canPayCash, canPayCard, canPayDebt]);
+
+    const MIX_METHODS = METHODS;
+
+    const [method, setMethod] = useState<string>(() => METHODS[0]?.id || "cash");
+
+    useEffect(() => {
+        if (METHODS.length > 0 && !METHODS.some(m => m.id === method)) {
+            setMethod(METHODS[0].id);
+        }
+    }, [METHODS, method]);
+
+    const activeMethodObj = METHODS.find(m => m.id === method) || METHODS[0] || { id: "cash", label: "Naqd", icon: Banknote, isCash: true, isDebt: false };
+    const isCurrentCash = Boolean(activeMethodObj.isCash);
+    const isCurrentDebt = Boolean(activeMethodObj.isDebt);
+
     const [given, setGiven] = useState("");
     const [mixedMode, setMixedMode] = useState(false);
-    const [mixPayments, setMixPayments] = useState<{method: string; amount: string}[]>([
-        { method: "cash", amount: "" },
-        { method: "card", amount: "" },
-    ]);
+    const [mixPayments, setMixPayments] = useState<{method: string; amount: string}[]>(() => {
+        const first = METHODS[0]?.id || "cash";
+        const second = METHODS[1]?.id || first;
+        return [
+            { method: first, amount: "" },
+            { method: second, amount: "" },
+        ];
+    });
     
     // Qarz states
     const [customers, setCustomers] = useState<any[]>([]);
@@ -250,37 +342,21 @@ function PayModal({ total, onPay, onClose, loading, servicePct = 0 }: { total: n
     };
 
     const grand = Math.round(total * (1 + servicePct / 100));
-    const change = method === "cash" ? Math.max(0, Number(given.replace(/\s/g, "")) - grand) : 0;
+    const change = isCurrentCash ? Math.max(0, Number(given.replace(/\s/g, "")) - grand) : 0;
 
     // Mixed mode calculations
     const mixTotal = mixPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
     const mixRemaining = grand - mixTotal;
     const mixChange = Math.max(0, mixTotal - grand);
-    const mixCashRow = mixPayments.find(p => p.method === "cash");
-    const mixCashAmount = Number(mixCashRow?.amount || 0);
+    const mixHasDebt = mixPayments.some(p => METHODS.find(item => item.id === p.method)?.isDebt);
 
-    const canPay = !loading && (method === "qarz" ? selCustId !== "" : true) && (
+    const canPay = !loading && (
+        (isCurrentDebt || (mixedMode && mixHasDebt)) ? selCustId !== "" : true
+    ) && (
         mixedMode
             ? mixRemaining <= 0
-            : (method === "cash" ? Number(given.replace(/\s/g, "")) >= grand : true)
+            : (isCurrentCash ? Number(given.replace(/\s/g, "")) >= grand : true)
     );
-    
-    // Combine standard, custom, and qarz
-    const customMethods = (_menuCache?.paymentMethods || []).map((m: any) => ({
-        id: m.name, label: m.name, icon: CreditCard
-    }));
-
-    const METHODS = [
-        { id: "cash", label: "Naqd", icon: Banknote },
-        ...customMethods,
-        { id: "qarz", label: "Qarzga yopish", icon: Users }
-    ];
-
-    const MIX_METHODS = [
-        { id: "cash", label: "Naqd", icon: Banknote },
-        { id: "card", label: "Karta", icon: CreditCard },
-        ...customMethods,
-    ];
 
     const QUICK = [50000, 100000, 200000, 500000];
     const filteredCust = customers.filter(c => c.name.toLowerCase().includes(searchCust.toLowerCase()) || (c.phone && c.phone.includes(searchCust)));
@@ -289,12 +365,19 @@ function PayModal({ total, onPay, onClose, loading, servicePct = 0 }: { total: n
         if (mixedMode) {
             const payments = mixPayments
                 .filter(p => Number(p.amount) > 0)
-                .map(p => ({ method: p.method, amount: Number(p.amount) }));
+                .map(p => {
+                    const found = METHODS.find(m => m.id === p.method);
+                    return {
+                        method: found?.label || p.method,
+                        amount: Number(p.amount),
+                        isDebt: Boolean(found?.isDebt)
+                    };
+                });
             // Primary method = largest payment
-            const primary = payments.sort((a, b) => b.amount - a.amount)[0]?.method || "cash";
+            const primary = payments.sort((a, b) => b.amount - a.amount)[0]?.method || activeMethodObj.label;
             onPay(primary, selCustId || undefined, payments);
         } else {
-            onPay(method, selCustId || undefined);
+            onPay(activeMethodObj.label, selCustId || undefined);
         }
     };
 
@@ -318,10 +401,45 @@ function PayModal({ total, onPay, onClose, loading, servicePct = 0 }: { total: n
                     </div>
 
                     <div className="text-center relative z-0">
-                        <p className={`text-sm font-semibold tracking-wide uppercase mb-2 ${dark ? "text-slate-400" : "text-gray-400"}`}>To'lov summasi {servicePct > 0 ? `(${servicePct}% xizmat bilan)` : ''}</p>
-                        <div className="flex items-baseline justify-center gap-2">
-                            <span className={`text-[46px] leading-none font-black tracking-tight ${dark ? "text-white" : "text-gray-900"}`}>{fmt(grand)}</span>
-                            <span className={`text-xl font-bold ${dark ? "text-slate-500" : "text-gray-400"}`}>UZS</span>
+                        <p className={`text-sm font-semibold tracking-wide uppercase mb-2 ${dark ? "text-slate-400" : "text-gray-400"}`}>
+                            To'lov summasi {servicePct > 0 ? `(${servicePct}% xizmat bilan)` : ''}
+                        </p>
+                        
+                        {/* Tepadagi summani bosganda pastga o'tishi */}
+                        <div
+                            onClick={() => {
+                                if (mixedMode) {
+                                    if (mixPayments.length > 0) {
+                                        const updated = [...mixPayments];
+                                        const lastIdx = updated.length - 1;
+                                        updated[lastIdx] = { ...updated[lastIdx], amount: String(mixRemaining > 0 ? mixRemaining + (Number(updated[lastIdx].amount) || 0) : grand) };
+                                        setMixPayments(updated);
+                                    }
+                                } else {
+                                    setGiven(String(grand));
+                                }
+                            }}
+                            title="To'lov summasini pastga kiritish uchun bosing"
+                            className="inline-flex flex-col items-center justify-center cursor-pointer group select-none transition-all duration-200 active:scale-95"
+                        >
+                            <div className="flex items-baseline justify-center gap-2 group-hover:scale-105 transition-transform duration-150">
+                                <span className={`text-[46px] leading-none font-black tracking-tight ${dark ? "text-white group-hover:text-indigo-400" : "text-gray-900 group-hover:text-indigo-600"}`}>
+                                    {fmt(grand)}
+                                </span>
+                                <span className={`text-xl font-bold ${dark ? "text-slate-500 group-hover:text-indigo-400" : "text-gray-400 group-hover:text-indigo-600"}`}>
+                                    UZS
+                                </span>
+                            </div>
+                            <span className={`mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-bold px-3 py-1 rounded-full transition-all ${
+                                dark 
+                                    ? "bg-slate-800/90 text-slate-400 group-hover:bg-indigo-500/20 group-hover:text-indigo-300 border border-slate-700/60" 
+                                    : "bg-gray-100 text-gray-500 group-hover:bg-indigo-50 group-hover:text-indigo-600 border border-gray-200"
+                            }`}>
+                                <svg className="w-3.5 h-3.5 text-indigo-500 animate-bounce" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 14l-7 7m0 0l-7-7m7 7V3" />
+                                </svg>
+                                Pastga o'tkazish
+                            </span>
                         </div>
                         {mixedMode && mixTotal > 0 && (
                             <div className="mt-4 flex items-center justify-center gap-4 text-sm font-semibold bg-indigo-500/10 py-2 rounded-xl border border-indigo-500/20">
@@ -399,20 +517,21 @@ function PayModal({ total, onPay, onClose, loading, servicePct = 0 }: { total: n
                             <div className="grid grid-cols-3 gap-3">
                                 {METHODS.map((m, i) => {
                                     const isActive = method === m.id;
+                                    const IconComp = m.icon;
                                     return (
-                                        <button key={i} onClick={() => setMethod(m.id)}
+                                        <button key={m.id || i} onClick={() => setMethod(m.id)}
                                             className={`relative flex flex-col items-center justify-center gap-3 p-4 rounded-2xl border-2 transition-all duration-200 ${isActive ? (dark ? "border-indigo-500 bg-indigo-500/10 shadow-[0_0_20px_rgba(99,102,241,0.15)]" : "border-indigo-500 bg-indigo-50 shadow-[0_4px_20px_rgba(99,102,241,0.15)]") : (dark ? "border-slate-800 bg-[#1e293b] hover:border-slate-600" : "border-gray-100 bg-gray-50 hover:border-gray-300")}`}>
                                             <div className={`p-2 rounded-xl ${isActive ? (dark ? "bg-indigo-500/20 text-indigo-400" : "bg-indigo-100 text-indigo-600") : (dark ? "bg-slate-800 text-slate-400" : "bg-white text-gray-400 shadow-sm")}`}>
-                                                <m.icon size={22} strokeWidth={isActive ? 2.5 : 2} />
+                                                <IconComp size={22} strokeWidth={isActive ? 2.5 : 2} />
                                             </div>
-                                            <span className={`font-bold text-[13px] ${isActive ? (dark ? "text-white" : "text-indigo-900") : (dark ? "text-slate-400" : "text-gray-500")}`}>{m.label}</span>
+                                            <span className={`font-bold text-[13px] text-center line-clamp-1 ${isActive ? (dark ? "text-white" : "text-indigo-900") : (dark ? "text-slate-400" : "text-gray-500")}`}>{m.label}</span>
                                             {isActive && <div className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-indigo-500 border-2 border-white flex items-center justify-center"><Check size={10} className="text-white" strokeWidth={4}/></div>}
                                         </button>
                                     );
                                 })}
                             </div>
                             
-                            {method === "cash" && (
+                            {isCurrentCash && (
                                 <div className="animate-in slide-in-from-bottom-2 duration-300 space-y-4">
                                     <div className="relative">
                                         <div className={`absolute inset-y-0 left-4 flex items-center pointer-events-none ${dark ? "text-slate-500" : "text-gray-400"}`}>
@@ -421,7 +540,19 @@ function PayModal({ total, onPay, onClose, loading, servicePct = 0 }: { total: n
                                         <input type="number" value={given} onChange={e => setGiven(e.target.value)} placeholder="0" autoFocus
                                             className={`w-full border-2 rounded-2xl pl-12 pr-6 py-4 text-3xl font-black text-right outline-none transition-all ${dark ? "bg-[#1e293b] border-slate-700 text-white placeholder-slate-700 focus:border-indigo-500 focus:bg-[#1e293b]" : "bg-gray-50 border-gray-100 text-gray-900 placeholder-gray-300 focus:border-indigo-400 focus:bg-white focus:shadow-[0_4px_20px_rgba(99,102,241,0.05)]"}`} />
                                     </div>
-                                    <div className="grid grid-cols-4 gap-2">
+                                    <div className="grid grid-cols-5 gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => setGiven(String(grand))}
+                                            className={`py-2.5 rounded-xl border text-xs font-black transition-all flex items-center justify-center gap-1 ${
+                                                Number(given.replace(/\s/g, "")) === grand
+                                                    ? "bg-indigo-600 border-indigo-500 text-white shadow-md shadow-indigo-900/30"
+                                                    : (dark ? "bg-indigo-500/20 border-indigo-500/30 text-indigo-300 hover:bg-indigo-500/30" : "bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100")
+                                            }`}
+                                            title="To'lov summasini aniq kiritish"
+                                        >
+                                            ✓ {fmt(grand)}
+                                        </button>
                                         {QUICK.map(q => <button key={q} onClick={() => setGiven(String(q))} className={`py-2.5 rounded-xl border text-xs font-bold transition-all ${dark ? "bg-[#1e293b] border-slate-700 text-slate-300 hover:bg-slate-800 hover:border-slate-500" : "bg-white border-gray-100 text-gray-600 shadow-sm hover:border-gray-300 hover:shadow"}`}>{fmt(q)}</button>)}
                                     </div>
                                     {Number(given.replace(/\s/g, "")) > 0 && (
@@ -436,7 +567,7 @@ function PayModal({ total, onPay, onClose, loading, servicePct = 0 }: { total: n
                     )}
 
                     {/* Mijoz tanlash (qarz uchun) */}
-                    {method === "qarz" && (
+                    {(isCurrentDebt || (mixedMode && mixHasDebt)) && (
                         <div className={`animate-in slide-in-from-bottom-2 duration-300 pt-4 border-t ${dark ? "border-slate-800" : "border-gray-100"}`}>
                             <div className="flex items-center justify-between mb-3">
                                 <label className={`text-[11px] font-black uppercase tracking-wider ${dark ? "text-slate-500" : "text-gray-400"}`}>
@@ -511,8 +642,24 @@ let _menuCache: { items: MenuItem[]; cats: MenuCategory[]; cancelCode?: string; 
 let _menuCacheAt = 0;
 const MENU_CACHE_TTL = 30 * 1000; // 30 soniya — admin panelidan yangi taomlar tezda ko'rinadi
 
+// ─── Ruxsatlarni aniqlash yordamchisi ───────────────────────────────────────────
+function getPosPaymentPermissions(sess: any) {
+    const rawPerms = sess?.permissions || [];
+    const perms: string[] = Array.isArray(rawPerms)
+        ? rawPerms
+        : (typeof rawPerms === "string" ? (() => { try { return JSON.parse(rawPerms); } catch { return []; } })() : []);
+    const isFullAccess = ["Administrator", "Manablog"].includes(sess?.role) || sess?.id === "admin" || !sess;
+    return {
+        perms,
+        isFullAccess,
+        canPayCash: isFullAccess || perms.includes("acceptCash"),
+        canPayCard: isFullAccess || perms.includes("acceptCard"),
+        canPayDebt: isFullAccess || perms.includes("acceptDebt"),
+    };
+}
+
 // ─── Menu Panel ─────────────────────────────────────────────────────────────────
-function MenuPanel({ onConfirm, onPay, kassirPrinterIp, autoPrintReceipt, instantAdd, servicePct = 0, tableName = "Buyurtma" }: {
+function MenuPanel({ onConfirm, onPay, kassirPrinterIp, autoPrintReceipt, instantAdd, servicePct = 0, tableName = "Buyurtma", canPayCash: propCanPayCash, canPayCard: propCanPayCard, canPayDebt: propCanPayDebt }: {
     onConfirm: (cart: CartItem[]) => Promise<void>;
     onPay: (cart: CartItem[], method: string, customerId?: string, payments?: {method: string; amount: number}[]) => Promise<void>;
     kassirPrinterIp?: string;
@@ -520,8 +667,16 @@ function MenuPanel({ onConfirm, onPay, kassirPrinterIp, autoPrintReceipt, instan
     instantAdd?: boolean;
     servicePct?: number;
     tableName?: string;
+    canPayCash?: boolean;
+    canPayCard?: boolean;
+    canPayDebt?: boolean;
 }) {
-    const { lang, dark } = usePos();
+    const { lang, dark, uiMode } = usePos();
+    const _menuSess = useStore(s => s.kassirSession || (s as any).deviceSession);
+    const _menuPayPerms = getPosPaymentPermissions(_menuSess);
+    const canPayCash = propCanPayCash ?? _menuPayPerms.canPayCash;
+    const canPayCard = propCanPayCard ?? _menuPayPerms.canPayCard;
+    const canPayDebt = propCanPayDebt ?? _menuPayPerms.canPayDebt;
     const [menu, setMenu] = useState<MenuItem[]>([]);
     const [cats, setCats_] = useState<MenuCategory[]>([]);
     const [cat, setCat] = useState("Barchasi");
@@ -538,7 +693,13 @@ function MenuPanel({ onConfirm, onPay, kassirPrinterIp, autoPrintReceipt, instan
     const catList = useMemo(() => ["Barchasi", ...cats.map(k => k.name)], [cats]);
     const filtered = useMemo(() => {
         let items = cat === "Barchasi" ? menu : menu.filter(m => catMap[m.categoryId] === cat);
-        if (search) items = items.filter(m => m.name.toLowerCase().includes(search.toLowerCase()));
+        if (search.trim()) {
+            const s = search.toLowerCase().trim();
+            items = items.filter(m => 
+                m.name.toLowerCase().includes(s) || 
+                (m.barcode && m.barcode.toLowerCase().includes(s))
+            );
+        }
         return items;
     }, [menu, cat, search, catMap]);
     useEffect(() => {
@@ -546,27 +707,75 @@ function MenuPanel({ onConfirm, onPay, kassirPrinterIp, autoPrintReceipt, instan
         if (_menuCache && (now - _menuCacheAt) < MENU_CACHE_TTL) {
             setMenu(_menuCache.items); setCats_(_menuCache.cats); return;
         }
-        // Eski kesh bo'lsa ham darhol ko'rsatamiz (oflayn holatda menyu yo'qolmasin)
         if (_menuCache) { setMenu(_menuCache.items); setCats_(_menuCache.cats); }
         
+        // 1. IndexedDB va Electron diskidan doimiy keshni darhol yuklash (0ms Cache-First)
+        getMasterCache<any>("menu_full").then(cached => {
+            if (cached && cached.items?.length > 0) {
+                _menuCache = cached;
+                setMenu(cached.items);
+                setCats_(cached.cats);
+            } else if (typeof window !== "undefined" && (window as any).ipcAPI?.getOfflineData) {
+                (window as any).ipcAPI.getOfflineData().then((diskData: any) => {
+                    if (diskData && diskData.items?.length > 0) {
+                        _menuCache = { items: diskData.items, cats: diskData.categories || [] };
+                        setMenu(diskData.items);
+                        setCats_(diskData.categories || []);
+                    }
+                }).catch(() => {});
+            }
+        }).catch(() => {});
+
         const token = useStore.getState().kassirSession?.token || useStore.getState().deviceSession?.token;
         const headers: HeadersInit = token ? { "Authorization": `Bearer ${token}` } : {};
 
-        fetch("/api/eviko/menu", { headers }).then(r => r.json()).then(d => {
+        const menuCtrl = new AbortController();
+        const menuTimer = setTimeout(() => menuCtrl.abort(), 2500);
+
+        fetch("/api/eviko/menu", { headers, signal: menuCtrl.signal }).then(r => r.json()).then(d => {
+            clearTimeout(menuTimer);
             const items = d.items ?? []; const cats = d.categories ?? [];
-            // Himoya: agar API bo'sh massiv qaytarsa (auth xatosi, server restart),
-            // mavjud keshdan foydalanib turish — taomlar o'chib ketmasin
             if (items.length === 0 && _menuCache && _menuCache.items.length > 0) return;
             _menuCache = { items, cats, cancelCode: d.cancelCode || "", paymentMethods: d.paymentMethods || [], blockSell: !!d.blockSell };
             _menuCacheAt = Date.now();
             setMenu(items); setCats_(cats);
+            // Offline doimiy xotiraga to'liq keshlaymiz
+            saveMasterCache("menu_full", _menuCache);
+            if (typeof window !== "undefined" && (window as any).ipcAPI?.syncMasterData) {
+                (window as any).ipcAPI.syncMasterData({
+                    items,
+                    categories: cats,
+                    tables: useStore.getState().smartTables || [],
+                    shopName: (useStore.getState().kassirSession as any)?.shopName || "EVIKO POS",
+                }).catch(() => {});
+            }
         }).catch(() => {
-            // Internet yo'q — eski keshdan davom etamiz, menyu o'chib ketmaydi
-            if (_menuCache) { setMenu(_menuCache.items); setCats_(_menuCache.cats); }
+            clearTimeout(menuTimer);
+            getMasterCache<any>("menu_full").then(cached => {
+                if (cached && cached.items?.length > 0) {
+                    _menuCache = cached;
+                    setMenu(cached.items);
+                    setCats_(cached.cats);
+                } else if (_menuCache) {
+                    setMenu(_menuCache.items);
+                    setCats_(_menuCache.cats);
+                } else if (typeof window !== "undefined" && (window as any).ipcAPI?.getOfflineData) {
+                    (window as any).ipcAPI.getOfflineData().then((diskData: any) => {
+                        if (diskData && diskData.items?.length > 0) {
+                            _menuCache = { items: diskData.items, cats: diskData.categories || [] };
+                            setMenu(diskData.items);
+                            setCats_(diskData.categories || []);
+                        }
+                    }).catch(() => {});
+                }
+            });
         });
-        // — Printer IP ni ham parallel preload qilamiz (to'lovda kutish bo'lmasin)
+
         if (!kassirPrinterIp) {
-            fetch("/api/eviko/printers").then(r => r.ok ? r.json() : null).then(data => {
+            const prnCtrl = new AbortController();
+            const prnTimer = setTimeout(() => prnCtrl.abort(), 2500);
+            fetch("/api/eviko/printers", { signal: prnCtrl.signal }).then(r => r.ok ? r.json() : null).then(data => {
+                clearTimeout(prnTimer);
                 if (Array.isArray(data) && data.length > 0) {
                     const p = data.find((p: any) => p.isDefault && (p.role || "cashier") === "cashier")
                            || data.find((p: any) => (p.role || "cashier") === "cashier")
@@ -574,9 +783,21 @@ function MenuPanel({ onConfirm, onPay, kassirPrinterIp, autoPrintReceipt, instan
                     if (p?.ipAddress) {
                         _setPreloadedPrinterIp(p.ipAddress);
                         _setPreloadedPrinterPort(p.port || 9100);
+                        saveMasterCache("default_printer", p);
+                        if (typeof window !== "undefined" && (window as any).ipcAPI?.syncMasterData) {
+                            (window as any).ipcAPI.syncMasterData({ printers: data }).catch(() => {});
+                        }
                     }
                 }
-            }).catch(() => {});
+            }).catch(() => {
+                clearTimeout(prnTimer);
+                getMasterCache<any>("default_printer").then(p => {
+                    if (p?.ipAddress) {
+                        _setPreloadedPrinterIp(p.ipAddress);
+                        _setPreloadedPrinterPort(p.port || 9100);
+                    }
+                });
+            });
         }
     }, []);
 
@@ -588,19 +809,32 @@ function MenuPanel({ onConfirm, onPay, kassirPrinterIp, autoPrintReceipt, instan
 
             fetch("/api/eviko/menu", { headers }).then(r => r.json()).then(d => {
                 const items = d.items ?? []; const cats = d.categories ?? [];
-                // Himoya: agar API bo'sh massiv qaytarsa (token muddati tugagan, server restart)
-                // — mavjud taomlarni O'CHIRMAYDI, balki eski ma'lumotni saqlab qoladi
                 if (items.length === 0 && _menuCache && _menuCache.items.length > 0) return;
                 _menuCache = { items, cats, cancelCode: d.cancelCode || "", paymentMethods: d.paymentMethods || [], blockSell: !!d.blockSell };
                 _menuCacheAt = Date.now();
                 setMenu(items); setCats_(cats);
-            }).catch(() => {
-                // Tarmoq xatosi — eski ma'lumotni saqlab qolamiz
-            });
+                saveMasterCache("menu_full", _menuCache);
+                if (typeof window !== "undefined" && (window as any).ipcAPI?.syncMasterData) {
+                    (window as any).ipcAPI.syncMasterData({
+                        items,
+                        categories: cats,
+                        tables: useStore.getState().smartTables || [],
+                    }).catch(() => {});
+                }
+            }).catch(() => {});
         };
-        const interval = setInterval(fetchMenu, 30 * 1000); // har 30 soniyada
+        const interval = setInterval(fetchMenu, 30 * 1000);
         return () => clearInterval(interval);
     }, []);
+
+    const smartTables = useStore(s => s.smartTables);
+    useEffect(() => {
+        if (smartTables && smartTables.length > 0) {
+            if (typeof window !== "undefined" && (window as any).ipcAPI?.syncMasterData) {
+                (window as any).ipcAPI.syncMasterData({ tables: smartTables }).catch(() => {});
+            }
+        }
+    }, [smartTables]);
     const [qtyPop, setQtyPop] = useState<{ item: MenuItem; qty: string } | null>(null);
     const [modPop, setModPop] = useState<{ item: MenuItem; selected: Record<string, { id: string, name: string }[]> } | null>(null);
 
@@ -651,6 +885,15 @@ function MenuPanel({ onConfirm, onPay, kassirPrinterIp, autoPrintReceipt, instan
             return;
         }
 
+        // FIX: Savatdagi umumiy miqdor ombor qoldig'idan oshmasligi kerak
+        if (_menuCache?.blockSell && item.stock !== undefined && item.stock > 0) {
+            const existingQty = cart.find(c => c.item.id === item.id)?.qty || 0;
+            if (existingQty + 1 > item.stock) {
+                alert(`Omborда фaqat ${item.stock} та ${item.unit || "dona"} qolgan. Savatda allaqachon ${existingQty} ta bor.`);
+                return;
+            }
+        }
+
         if (item.isSetMenu && item.modifiers && Array.isArray(item.modifiers) && item.modifiers.length > 0) {
             // Admin panel saves modifiers as [{id, name, items:[{id,name}]}]
             // multi-select: each group maps to an array of selected items
@@ -677,6 +920,15 @@ function MenuPanel({ onConfirm, onPay, kassirPrinterIp, autoPrintReceipt, instan
         if (_menuCache?.blockSell && (item.stock !== undefined && item.stock <= 0)) {
             alert("Mahsulot qoldig'i tugaganligi sababli sotish mumkin emas!");
             return;
+        }
+        // FIX: Savatdagi umumiy miqdor ombor qoldig'idan oshmasligi kerak
+        if (_menuCache?.blockSell && item.stock !== undefined && item.stock > 0) {
+            const existingQty = cart.find(c => c.item.id === item.id)?.qty || 0;
+            const requestedTotal = existingQty + qty;
+            if (requestedTotal > item.stock) {
+                alert(`Omborда faqat ${item.stock} та ${item.unit || "dona"} qolgan. Savatda allaqachon ${existingQty} ta bor.`);
+                return;
+            }
         }
         if (instantAdd) {
             onConfirm([{ item, qty }]).catch(() => {});
@@ -807,13 +1059,47 @@ function MenuPanel({ onConfirm, onPay, kassirPrinterIp, autoPrintReceipt, instan
             <div className="px-4 pt-4 pb-3 flex-shrink-0">
                 <div className="relative">
                     <Search size={18} className={`absolute left-3.5 top-1/2 -translate-y-1/2 ${dark ? 'text-slate-500' : 'text-slate-400'}`} />
-                    <input value={search} onChange={e => setSearch(e.target.value)} placeholder={t("search", lang)}
-                        className={`w-full pl-10 pr-4 py-3 rounded-full text-sm font-medium transition-shadow focus:outline-none focus:ring-2 focus:ring-blue-500/30 ${dark ? "bg-slate-800/50 border-slate-700/50 shadow-inner" : "bg-slate-50 border-slate-200/60 shadow-inner"} ${th.input(dark)}`} />
+                    <input 
+                        value={search} 
+                        onChange={e => setSearch(e.target.value)} 
+                        onKeyDown={e => {
+                            if (e.key === "Enter") {
+                                const trimmed = search.trim().toLowerCase();
+                                if (!trimmed) return;
+                                const exactBarcode = menu.find(m => m.barcode && m.barcode.toLowerCase() === trimmed);
+                                if (exactBarcode) {
+                                    addItem(exactBarcode);
+                                    setSearch("");
+                                    return;
+                                }
+                                if (filtered.length === 1) {
+                                    addItem(filtered[0]);
+                                    setSearch("");
+                                }
+                            }
+                        }}
+                        placeholder={`${t("search", lang)} / shtrix-kod...`}
+                        className={`w-full pl-10 pr-4 py-3 rounded-full text-sm font-medium transition-shadow focus:outline-none focus:ring-2 focus:ring-blue-500/30 ${dark ? "bg-slate-800/50 border-slate-700/50 shadow-inner" : "bg-slate-50 border-slate-200/60 shadow-inner"} ${th.input(dark)}`} 
+                    />
                 </div>
             </div>
-            <div className="flex gap-2.5 px-4 pb-3 overflow-x-auto custom-scrollbar flex-shrink-0">
+            {/* Categories Navigation Bar */}
+            <div className="flex gap-2 px-4 pb-3 overflow-x-auto custom-scrollbar flex-shrink-0">
                 {catList.map(c => {
                     const isActive = cat === c;
+                    const countInCat = c === "Barchasi" ? menu.length : menu.filter(m => catMap[m.categoryId] === c).length;
+                    if (uiMode === "rkeeper") {
+                        return (
+                            <button key={c} onClick={() => setCat(c)}
+                                className={`flex-shrink-0 px-4 py-2.5 rounded-xl font-black text-xs uppercase tracking-wider transition-all active:scale-95 shadow-sm flex items-center gap-1.5
+                                    ${isActive 
+                                        ? "bg-blue-600 text-white shadow-md shadow-blue-600/30 ring-2 ring-blue-400" 
+                                        : (dark ? "bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700" : "bg-white text-slate-700 border border-slate-300 hover:bg-slate-100")}`}>
+                                <span>{c === "Barchasi" ? t("all", lang) : c}</span>
+                                <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded-md ${isActive ? "bg-white/20 text-white" : (dark ? "bg-slate-700 text-slate-400" : "bg-slate-100 text-slate-500")}`}>{countInCat}</span>
+                            </button>
+                        );
+                    }
                     return (
                         <button key={c} onClick={() => setCat(c)}
                             className={`flex-shrink-0 px-5 py-2.5 rounded-full text-[13px] font-bold transition-all
@@ -825,14 +1111,57 @@ function MenuPanel({ onConfirm, onPay, kassirPrinterIp, autoPrintReceipt, instan
             </div>
             <div className={`flex-1 overflow-y-auto px-4 pb-4 custom-scrollbar ${th.panel(dark)}`}>
                 {filtered.length === 0 ? <div className={`py-12 text-center text-sm font-bold ${th.sub(dark)}`}>{t("notFound", lang)}</div> : (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 pb-2">
+                    <div className={`grid gap-3 pb-2 ${uiMode === "rkeeper" ? "grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" : "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6"}`}>
                         {filtered.map(item => {
                             if (!item) return null;
                             const inCart = cart.find(c => c?.item?.id === item.id);
                             const dimmed = !item.inStock;
                             const isWt = isWeightUnit(item.unit);
                             
-                            // Generate a beautiful avatar if no image
+                            // ─── R-KEEPER POS TOUCH TILE ───
+                            if (uiMode === "rkeeper") {
+                                return (
+                                    <button
+                                        key={item.id}
+                                        onClick={() => addItem(item)}
+                                        className={`relative flex flex-col justify-between p-3 rounded-2xl border-2 text-left transition-all duration-150 active:scale-[0.96] shadow-md group overflow-hidden min-h-[110px]
+                                            ${inCart
+                                                ? (dark ? "bg-gradient-to-br from-blue-900/90 to-indigo-950 border-blue-400 ring-2 ring-blue-500/40 text-white" : "bg-gradient-to-br from-blue-50 to-indigo-100 border-blue-500 ring-2 ring-blue-400/40 text-slate-900")
+                                                : (dark ? "bg-slate-800/90 border-slate-700 hover:border-blue-500 hover:bg-slate-800 text-white" : "bg-white border-slate-200 hover:border-blue-400 hover:shadow-lg text-slate-900")
+                                            }
+                                            ${dimmed ? "opacity-50 grayscale pointer-events-none" : ""}`}
+                                    >
+                                        {/* Top row: Name & InCart counter */}
+                                        <div className="flex items-start justify-between gap-1.5 w-full">
+                                            <p className={`font-black text-[13px] leading-snug line-clamp-2 ${dark ? "text-slate-100" : "text-slate-800"}`}>
+                                                {item.name}
+                                            </p>
+                                            {inCart && (
+                                                <span className="shrink-0 min-w-[26px] h-[26px] px-1.5 rounded-lg bg-blue-600 text-white text-xs font-black flex items-center justify-center shadow-md">
+                                                    {inCart.qty}×
+                                                </span>
+                                            )}
+                                        </div>
+
+                                        {/* Middle / Bottom row: Category badge & Price */}
+                                        <div className="mt-2 pt-2 border-t border-slate-200/50 dark:border-slate-700/50 flex items-center justify-between w-full">
+                                            <span className={`text-[10px] font-bold uppercase tracking-wider truncate max-w-[85px] ${dark ? "text-slate-400" : "text-slate-500"}`}>
+                                                {catMap[item.categoryId] || "Taom"}
+                                            </span>
+                                            <div className="text-right shrink-0">
+                                                <span className="font-black text-sm text-emerald-600 dark:text-emerald-400 tabular-nums">
+                                                    {fmt(item.price)}
+                                                </span>
+                                                <span className={`text-[10px] font-bold ml-1 ${dark ? "text-slate-400" : "text-slate-500"}`}>
+                                                    {isWt ? item.unit : "UZS"}
+                                                </span>
+                                            </div>
+                                        </div>
+                                    </button>
+                                );
+                            }
+
+                            // ─── KLASSIK CARD (Image-based card with avatar fallback) ───
                             const firstLetter = item.name.charAt(0).toUpperCase();
                             const colorIndex = item.name.length % 5;
                             const avatarColors = dark ? [
@@ -913,7 +1242,7 @@ function MenuPanel({ onConfirm, onPay, kassirPrinterIp, autoPrintReceipt, instan
                     </div>
                 </div>
             )}
-            {showPay && <PayModal total={total} onPay={handlePay} onClose={() => setShowPay(false)} loading={loading} servicePct={servicePct} />}
+            {showPay && <PayModal total={total} onPay={handlePay} onClose={() => setShowPay(false)} loading={loading} servicePct={servicePct} canPayCash={canPayCash} canPayCard={canPayCard} canPayDebt={canPayDebt} />}
 
             {/* Print xato xabari — chek chiqmasa ekranda ko'rinadi */}
             {printError && (
@@ -1052,9 +1381,9 @@ function MenuPanel({ onConfirm, onPay, kassirPrinterIp, autoPrintReceipt, instan
     );
 }
 
-// ─── Table Card ─────────────────────────────────────────────────────────────────
+// ─── Table Card (Klassik & R-Keeper Uslublari) ─────────────────────────────────
 const TableCard = memo(function TableCard({ table, isSelected, onClick, upcomingRes, onCancelRes }: { table: SmartTable; isSelected: boolean; onClick: () => void; upcomingRes?: any; onCancelRes?: (id: string) => void }) {
-    const { lang, dark } = usePos();
+    const { lang, dark, uiMode } = usePos();
     const isFree     = table.status === "free";
     const isOccupied = table.status === "occupied";
     const isReceipt  = table.status === "receipt";
@@ -1062,6 +1391,176 @@ const TableCard = memo(function TableCard({ table, isSelected, onClick, upcoming
     const isDelayed  = isOccupied && table.since && (Date.now() - new Date(table.since).getTime() > 30 * 60 * 1000);
     const tableNum   = table.name?.replace(/[^0-9]/g, "") || table.name;
 
+    // ─── 1. R-KEEPER REJIMI (YENGIL, YUQORI KONTRASTLI R-KEEPER STANDARTI) ─────────
+    if (uiMode === "rkeeper") {
+        const elapsedMins = table.since ? Math.max(1, Math.floor((Date.now() - new Date(table.since).getTime()) / 60000)) : 0;
+        const timeStr = table.since ? new Date(table.since).toLocaleTimeString("uz-UZ", { hour: "2-digit", minute: "2-digit" }) : "";
+
+        // a) PRE-CHEK CHIQARILGAN (Sariq / Amber radiant)
+        if (isReceipt) {
+            return (
+                <button
+                    onClick={onClick}
+                    className={`relative flex flex-col justify-between p-3.5 rounded-2xl border-2 transition-all duration-200 min-h-[145px] text-left overflow-hidden group shadow-lg shadow-amber-500/25 border-yellow-300 bg-gradient-to-br from-amber-500 to-yellow-600 text-white active:scale-95 ${isSelected ? "ring-4 ring-yellow-400" : ""}`}
+                >
+                    <div className="flex items-start justify-between w-full relative z-10">
+                        <div>
+                            <span className="text-3xl font-black leading-none drop-shadow">{tableNum}</span>
+                            <p className="text-[10px] font-bold text-amber-100 uppercase tracking-widest mt-0.5">{table.zone || (lang === "ru" ? "ЗАЛ" : "ZAL")}</p>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-black/30 text-amber-100 border border-amber-200/50 flex items-center gap-1 shadow-sm">
+                            🧾 {lang === "ru" ? "СЧЁТ" : "HISOB"}
+                        </span>
+                    </div>
+
+                    <div className="my-1 relative z-10">
+                        <p className="text-[10px] font-bold text-amber-100 uppercase tracking-wider">{lang === "ru" ? "К оплате:" : "To'lovga:"}</p>
+                        <p className="text-xl font-black text-white tracking-tight leading-none drop-shadow-sm">
+                            {fmt(table.amount)} <span className="text-xs font-bold opacity-80">UZS</span>
+                        </p>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-1.5 border-t border-amber-300/40 text-[11px] font-bold w-full relative z-10">
+                        <span className="bg-black/25 px-2 py-0.5 rounded-md truncate max-w-[90px]">{table.waiter || (lang === "ru" ? "Кассир" : "Kassir")}</span>
+                        <span className="bg-black/25 px-1.5 py-0.5 rounded-md text-[10px]">{lang === "ru" ? "ПРЕ-ЧЕК" : "PRE-CHEK"}</span>
+                    </div>
+                    {isSelected && <span className="absolute inset-0 rounded-2xl border-4 border-yellow-400 pointer-events-none z-20" />}
+                </button>
+            );
+        }
+
+        // b) BAND STOL (Ko'k / Indigo gradient yoki Kechikkan qizil)
+        if (isOccupied) {
+            const bgClass = isDelayed
+                ? "bg-gradient-to-br from-rose-600 to-red-700 shadow-rose-600/25 border-rose-400"
+                : "bg-gradient-to-br from-blue-600 to-indigo-700 shadow-blue-600/25 border-blue-400/50";
+
+            return (
+                <button
+                    onClick={onClick}
+                    className={`relative flex flex-col justify-between p-3.5 rounded-2xl border-2 transition-all duration-200 min-h-[145px] text-left overflow-hidden group shadow-lg text-white active:scale-95 ${bgClass} ${isSelected ? "ring-4 ring-sky-400" : ""}`}
+                >
+                    <div className="flex items-start justify-between w-full relative z-10">
+                        <div>
+                            <span className="text-3xl font-black leading-none drop-shadow">{tableNum}</span>
+                            <p className="text-[10px] font-bold text-blue-200 uppercase tracking-widest mt-0.5">{table.zone || (lang === "ru" ? "ЗАЛ" : "ZAL")}</p>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-black/30 text-blue-100 border border-white/20 flex items-center gap-1 shadow-sm">
+                            ⏱️ {elapsedMins} {lang === "ru" ? "мин" : "min"}
+                        </span>
+                    </div>
+
+                    <div className="my-1 relative z-10">
+                        <p className="text-[10px] font-bold text-blue-200 uppercase tracking-wider">{lang === "ru" ? "Счёт:" : "Hisob:"}</p>
+                        <p className="text-xl font-black text-white tracking-tight leading-none drop-shadow-sm">
+                            {fmt(table.amount)} <span className="text-xs font-bold opacity-80">UZS</span>
+                        </p>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-1.5 border-t border-white/20 text-[11px] font-bold w-full relative z-10">
+                        <span className="bg-white/20 px-2 py-0.5 rounded-md truncate max-w-[90px]">{table.waiter || (lang === "ru" ? "Официант" : "Ofitsiant")}</span>
+                        <span className="opacity-80 text-[11px]">{timeStr}</span>
+                    </div>
+                    {isSelected && <span className="absolute inset-0 rounded-2xl border-4 border-sky-400 pointer-events-none z-20" />}
+                </button>
+            );
+        }
+
+        // c) BRON QILINGAN (Binafsha / Rezerv)
+        if (table.status === "reserved" || upcomingRes) {
+            return (
+                <button
+                    onClick={onClick}
+                    className={`relative flex flex-col justify-between p-3.5 rounded-2xl border-2 transition-all duration-200 min-h-[145px] text-left overflow-hidden group shadow-sm active:scale-95 ${
+                        dark 
+                            ? "border-fuchsia-500/40 bg-slate-900/95 hover:bg-slate-800 text-white" 
+                            : "border-fuchsia-400 bg-white hover:bg-fuchsia-50/50 text-slate-800"
+                    } ${isSelected ? "ring-4 ring-fuchsia-400" : ""}`}
+                >
+                    <div className="flex items-start justify-between w-full relative z-10">
+                        <div>
+                            <span className={`text-3xl font-black leading-none ${dark ? "text-white" : "text-slate-800"}`}>{tableNum}</span>
+                            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-0.5">{table.zone || (lang === "ru" ? "ЗАЛ" : "ZAL")}</p>
+                        </div>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold flex items-center gap-1 ${
+                            dark 
+                                ? "bg-fuchsia-950/60 text-fuchsia-300 border border-fuchsia-700/50" 
+                                : "bg-fuchsia-100 text-fuchsia-800 border border-fuchsia-200"
+                        }`}>
+                            ⭐ {lang === "ru" ? "БРОНЬ" : "BRON"}
+                        </span>
+                    </div>
+
+                    {upcomingRes ? (
+                        <div className={`p-2 rounded-xl border text-center my-1 relative z-10 ${
+                            dark 
+                                ? "bg-fuchsia-950/40 border-fuchsia-800/50 text-fuchsia-200" 
+                                : "bg-fuchsia-50 border-fuchsia-200 text-fuchsia-900"
+                        }`}>
+                            <p className="text-xs font-black leading-tight">
+                                {new Date(upcomingRes.reservationTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                            </p>
+                            <p className={`text-[10px] font-bold truncate ${dark ? "text-fuchsia-300" : "text-fuchsia-700"}`}>{upcomingRes.customerName}</p>
+                        </div>
+                    ) : (
+                        <div className={`my-1 text-center py-2 rounded-xl relative z-10 ${
+                            dark ? "bg-fuchsia-950/40 text-fuchsia-300" : "bg-fuchsia-50 text-fuchsia-800"
+                        }`}>
+                            <p className="text-xs font-black">{lang === "ru" ? "Бронирование" : "Rezervatsiya"}</p>
+                        </div>
+                    )}
+
+                    <div className="w-full py-1.5 rounded-xl bg-fuchsia-600 text-white text-center font-black text-xs uppercase tracking-wider relative z-10">
+                        {lang === "ru" ? "Резерв" : "Rezerv"}
+                    </div>
+                    {isSelected && <span className="absolute inset-0 rounded-2xl border-4 border-fuchsia-400 pointer-events-none z-20" />}
+                </button>
+            );
+        }
+
+        // d) BO'SH STOL (Yashil hoshiya, och toza fon, katta BO'SH tugmasi)
+        return (
+            <button
+                onClick={onClick}
+                className={`relative flex flex-col justify-between p-3.5 rounded-2xl border-2 transition-all duration-200 min-h-[145px] text-left overflow-hidden group shadow-sm hover:shadow-md active:scale-95 ${
+                    dark 
+                        ? "border-emerald-500/40 bg-slate-900/95 hover:bg-slate-800 text-white" 
+                        : "border-emerald-400 bg-white hover:bg-emerald-50/60 text-slate-800"
+                } ${isSelected ? "ring-4 ring-emerald-500" : ""}`}
+            >
+                <div className="flex items-start justify-between w-full relative z-10">
+                    <div>
+                        <span className={`text-3xl font-black leading-none ${dark ? "text-white" : "text-slate-800"}`}>{tableNum}</span>
+                        <p className={`text-[10px] font-bold uppercase tracking-widest mt-0.5 ${dark ? "text-slate-400" : "text-slate-400"}`}>{table.zone || (lang === "ru" ? "ЗАЛ" : "ZAL")}</p>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold flex items-center gap-1 ${
+                        dark 
+                            ? "bg-emerald-950/60 text-emerald-300 border border-emerald-700/50" 
+                            : "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                    }`}>
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> {(table as any).capacity || 4} {lang === "ru" ? "чел" : "kishi"}
+                    </span>
+                </div>
+
+                <div className="flex-1 flex items-center justify-center my-1 opacity-20 group-hover:opacity-40 transition relative z-10">
+                    <span className="text-2xl">🍽️</span>
+                </div>
+
+                <div className="relative z-10">
+                    <div className={`w-full py-2 rounded-xl text-center font-black text-xs uppercase tracking-wider transition ${
+                        dark 
+                            ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 group-hover:bg-emerald-500 group-hover:text-white" 
+                            : "bg-emerald-50 text-emerald-700 border border-emerald-200 group-hover:bg-emerald-500 group-hover:text-white"
+                    }`}>
+                        {lang === "ru" ? "СВОБОДЕН" : "BO'SH"}
+                    </div>
+                </div>
+                {isSelected && <span className="absolute inset-0 rounded-2xl border-4 border-emerald-500 pointer-events-none z-20" />}
+            </button>
+        );
+    }
+
+    // ─── 2. KLASSIK REJIM (HOZIRGI STANDART KORINISH) ──────────────────────────
     const cardBg = isReceipt  ? "bg-emerald-500 text-white"
                  : isDelayed  ? "bg-red-500 text-white"
                  : isOccupied ? "bg-blue-500 text-white"
@@ -1373,18 +1872,205 @@ export default function UbtPosPage() {
     const tables = store.smartTables;
     const waiterName = store.kassirSession?.name ?? "Xodim";
     const _sess = store.kassirSession || (store as any).deviceSession;
-    const _rawPerms = _sess?.permissions || [];
-    const _perms: string[] = Array.isArray(_rawPerms) ? _rawPerms : (typeof _rawPerms === "string" ? (() => { try { return JSON.parse(_rawPerms); } catch { return []; } })() : []);
-    const hasPaymentPerm = ["Administrator", "Manablog"].includes((_sess as any)?.role) || _sess?.id === "admin" || !_sess || _perms.includes("acceptCash") || _perms.includes("Kassir");
-    const hasVoidPerm = ["Administrator", "Manablog"].includes((_sess as any)?.role) || _sess?.id === "admin" || !_sess || _perms.includes("refunds") || _perms.includes("Menejer");
-    const hasDiscountPerm = ["Administrator", "Manablog"].includes((_sess as any)?.role) || _sess?.id === "admin" || !_sess || _perms.includes("discounts");
+    const { perms: _perms, isFullAccess: _isFullAccess, canPayCash, canPayCard, canPayDebt } = getPosPaymentPermissions(_sess);
+    // Eski "hasPaymentPerm" — hech bo'lmaganda bitta to'lov usuli bo'lsa
+    const hasPaymentPerm = _isFullAccess || canPayCash || canPayCard || canPayDebt;
+    // Chegirma
+    const hasDiscountPerm = _isFullAccess || _perms.includes("discounts") || _perms.includes("canDiscount");
+    // Bekor qilish / o'chirish
+    const hasVoidPerm   = _isFullAccess || _perms.includes("canVoidOrder") || _perms.includes("refunds") || (_sess as any)?.role === "Menejer";
+    // Vozvrat (refund)
+    const hasRefundPerm = _isFullAccess || _perms.includes("canRefund") || _perms.includes("refunds");
+    // Smenani yopish
+    const hasCloseShiftPerm = _isFullAccess || _perms.includes("canCloseShift") || (_sess as any)?.role === "Menejer";
+    // Avtomat chek chiqarish — sessiyadan to'g'ridan o'qiladi (staff-pin API qaytaradi)
+    const autoPrintReceipt: boolean = (_sess as any)?.autoPrintReceipt !== false;
 
     const [printerStatus, setPrinterStatus] = useState<{ id: string; name: string; online: boolean }[]>([]);
     const [pingStatus, setPingStatus] = useState<Record<string, "ok" | "fail" | "checking">>({});
     const [tab, setTab] = useState<"tables" | "takeaway" | "delivery" | "reservation">("tables");
     const [showLanDiscover, setShowLanDiscover] = useState(false);
     const [showProfileMenu, setShowProfileMenu] = useState(false);
-    
+    const [showRefundModal, setShowRefundModal] = useState(false);
+
+    // ─── POS REJIMI: KLASSIK / R-KEEPER ──────────────────────────────────────
+    const [uiMode, setUiModeRaw] = useState<PosUiMode>(() => {
+        try {
+            const saved = localStorage.getItem("eviko_pos_ui_mode");
+            if (saved === "classic" || saved === "rkeeper") return saved as PosUiMode;
+        } catch {}
+        return "rkeeper";
+    });
+    const setUiMode = useCallback((mode: PosUiMode) => {
+        setUiModeRaw(mode);
+        try { localStorage.setItem("eviko_pos_ui_mode", mode); } catch {}
+    }, []);
+    const [selectedZone, setSelectedZone] = useState<string>("all");
+
+    // ─── OFFLINE MODE STATES & SYNC ──────────────────────────────────────────
+    const [isOnline, setIsOnline] = useState<boolean>(true);
+    const [pendingOfflineCount, setPendingOfflineCount] = useState<number>(0);
+    const [isSyncingOffline, setIsSyncingOffline] = useState<boolean>(false);
+
+    // ── Wi-Fi Hub & App Mode ──────────────────────────────────────────────────
+    const [localWifiIps, setLocalWifiIps] = useState<string[]>([]);
+    const [primaryWifiIp, setPrimaryWifiIp] = useState<string>("");
+    const [showWifiModal, setShowWifiModal] = useState<boolean>(false);
+    const [currentAppMode, setCurrentAppMode] = useState<string>(() => {
+        if (typeof window !== "undefined") {
+            try { return localStorage.getItem("pos_app_mode") || "hybrid"; } catch {}
+        }
+        return "hybrid";
+    });
+    const [wifiCopied, setWifiCopied] = useState<boolean>(false);
+
+    // Wi-Fi waiter URL
+    const waiterWifiUrl = useMemo(() => {
+        const ip = primaryWifiIp || (typeof window !== "undefined" ? window.location.hostname : "127.0.0.1");
+        return `http://${ip}:3000/mobile/waiter`;
+    }, [primaryWifiIp]);
+
+    const syncPendingOfflineOrders = useCallback(async () => {
+        if (typeof window === "undefined") return;
+        try {
+            const pending = await getPendingOfflineOrders();
+            if (!pending || pending.length === 0) {
+                setPendingOfflineCount(0);
+                return;
+            }
+            setIsSyncingOffline(true);
+            const token = store.kassirSession?.token || store.deviceSession?.token;
+            const hdrs: Record<string, string> = { "Content-Type": "application/json" };
+            if (token) hdrs["Authorization"] = `Bearer ${token}`;
+
+            const res = await fetch("/api/eviko/pos/sync-offline", {
+                method: "POST",
+                headers: hdrs,
+                body: JSON.stringify({ orders: pending }),
+            });
+            if (res.ok) {
+                const data = await res.json();
+                if (data.syncedOrderIds?.length > 0) {
+                    await markOfflineOrdersSynced(data.syncedOrderIds);
+                    const remaining = await getPendingOrdersCount();
+                    setPendingOfflineCount(remaining);
+                    setIsOnline(true);
+                    clearSyncedOfflineOrders().catch(() => {});
+                }
+            }
+        } catch (e) {
+            console.warn("[offlineSync]", e);
+        } finally {
+            setIsSyncingOffline(false);
+        }
+    }, [store.kassirSession?.token, store.deviceSession?.token]);
+
+    useEffect(() => {
+        getPendingOrdersCount().then(c => setPendingOfflineCount(c));
+
+        const checkConnection = async () => {
+            if ((window as any).ipcAPI?.checkOnline) {
+                const online = await (window as any).ipcAPI.checkOnline().catch(() => false);
+                setIsOnline(online);
+                if (online) {
+                    const cnt = await getPendingOrdersCount();
+                    setPendingOfflineCount(cnt);
+                    if (cnt > 0) syncPendingOfflineOrders();
+                }
+            } else {
+                try {
+                    const controller = new AbortController();
+                    const timeoutId = setTimeout(() => controller.abort(), 3500);
+                    const res = await fetch("/api/ping", { signal: controller.signal, cache: "no-store" });
+                    clearTimeout(timeoutId);
+                    const isOk = res.ok;
+                    setIsOnline(isOk);
+                    if (isOk) {
+                        const cnt = await getPendingOrdersCount();
+                        setPendingOfflineCount(cnt);
+                        if (cnt > 0) syncPendingOfflineOrders();
+                    }
+                } catch {
+                    setIsOnline(false);
+                }
+            }
+        };
+
+        const handleOnline = () => {
+            checkConnection();
+        };
+        const handleOffline = () => {
+            setIsOnline(false);
+        };
+
+        window.addEventListener("online", handleOnline);
+        window.addEventListener("offline", handleOffline);
+
+        // Dastlabki tekshiruv
+        checkConnection();
+
+        // Har 10 soniyada ulanishni tekshirish va sinxronizatsiya
+        const checkTimer = setInterval(checkConnection, 10000);
+
+        return () => {
+            window.removeEventListener("online", handleOnline);
+            window.removeEventListener("offline", handleOffline);
+            clearInterval(checkTimer);
+        };
+    }, [syncPendingOfflineOrders]);
+
+    // ── Wi-Fi IP & App Mode fetch ─────────────────────────────────────────────
+    useEffect(() => {
+        const fetchNetworkInfo = async () => {
+            try {
+                const res = await fetch("/api/eviko/pos/network-info", { cache: "no-store" });
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.ips?.length) {
+                        const parsed = (data.ips as any[]).map(x => typeof x === "string" ? x : (x?.address || "")).filter(Boolean);
+                        if (parsed.length) setLocalWifiIps(parsed);
+                    }
+                    if (data.primaryIp) {
+                        const pIp = typeof data.primaryIp === "string" ? data.primaryIp : ((data.primaryIp as any)?.address || "");
+                        if (pIp) setPrimaryWifiIp(pIp);
+                    }
+                }
+            } catch { /* silent */ }
+        };
+        fetchNetworkInfo();
+
+        // Electron IPC orqali app mode + localStorage fallback
+        const ipc = (window as any).ipcAPI;
+        // Avval localStorage dan o'qiymiz (tez va ishonchli)
+        try {
+            const savedMode = localStorage.getItem("pos_app_mode");
+            if (savedMode) setCurrentAppMode(savedMode);
+        } catch {}
+        // Keyin IPC dan — Electron da aniqroq
+        if (ipc?.getAppMode) {
+            ipc.getAppMode().then((mode: string) => {
+                if (mode) {
+                    setCurrentAppMode(mode);
+                    try { localStorage.setItem("pos_app_mode", mode); } catch {}
+                }
+            }).catch(() => {});
+        }
+        if (ipc?.getLocalIps) {
+            ipc.getLocalIps().then((ips: any[]) => {
+                if (ips?.length) {
+                    const parsed = ips.map(x => typeof x === "string" ? x : (x?.address || "")).filter(Boolean);
+                    if (parsed.length) {
+                        setLocalWifiIps(parsed);
+                        setPrimaryWifiIp(parsed[0]);
+                    }
+                }
+            }).catch(() => {});
+        }
+        // Har 60 soniyada network-info yangilash
+        const netTimer = setInterval(fetchNetworkInfo, 60000);
+        return () => clearInterval(netTimer);
+    }, []);
+
     // Background selection states
     const [posBg, setPosBg] = useState("");
     const [showPosBgMenu, setShowPosBgMenu] = useState(false);
@@ -1454,9 +2140,17 @@ export default function UbtPosPage() {
     }, [store.deviceSession, store.kassirSession]);
 
     useEffect(() => {
+        // Oflayn keshdan stollarni darhol tiklash (agar hali yuklanmagan bo'lsa)
+        if (!store.smartTables || store.smartTables.length === 0) {
+            getMasterCache<any[]>("smart_tables").then(cached => {
+                if (cached && cached.length > 0 && (!useStore.getState().smartTables || useStore.getState().smartTables.length === 0)) {
+                    useStore.setState({ smartTables: cached });
+                }
+            }).catch(() => {});
+        }
         fetchReservations();
         fetchCurrentShift();
-        const intv = setInterval(fetchReservations, 30000); // 30 soniya (avval 2 daqiqa edi)
+        const intv = setInterval(fetchReservations, 30000); // 30 soniya
         return () => clearInterval(intv);
     }, [fetchReservations]);
 
@@ -1472,7 +2166,23 @@ export default function UbtPosPage() {
     }, [store.deviceSession, store.kassirSession, fetchReservations]);
 
     const [lang, setLang] = useState<Lang>(() => (typeof window !== "undefined" ? (localStorage.getItem("pos_lang") as Lang) ?? "uz" : "uz"));
-    const dark = false;
+    const [dark, setDark] = useState<boolean>(false);
+
+    // Dark mode va app mode ni client-side da o'qish (SSR hydration mismatch oldini olish)
+    useEffect(() => {
+        try {
+            const saved = localStorage.getItem("pos_dark");
+            if (saved === "true") setDark(true);
+        } catch {}
+    }, []);
+
+    const toggleDark = () => {
+        setDark(prev => {
+            const next = !prev;
+            try { localStorage.setItem("pos_dark", String(next)); } catch {}
+            return next;
+        });
+    };
     const [isFullscreen, setIsFullscreen] = useState(false);
     const toggleLang = () => { const nl = lang === "uz" ? "ru" : "uz"; setLang(nl); localStorage.setItem("pos_lang", nl); };
     const toggleFullscreen = () => {
@@ -1546,55 +2256,50 @@ export default function UbtPosPage() {
             } else {
                 setTableOrders({ ...tableOrders, [selTable.id]: nextOrders });
             }
+
             const token = store.kassirSession?.token || store.deviceSession?.token;
             const hdrs: Record<string, string> = { "Content-Type": "application/json" };
             if (token) hdrs["Authorization"] = `Bearer ${token}`;
-            
-            await fetch("/api/eviko/orders-db", {
-                method: "PUT", headers: hdrs,
-                body: JSON.stringify({ tableId: selTable.id, items: nextOrders, waiterName: store.kassirSession?.name })
-            }).catch(() => {});
+
+            if (selTable.status !== "free") {
+                await fetch("/api/eviko/orders-db", {
+                    method: "PUT", headers: hdrs,
+                    body: JSON.stringify({ tableId: selTable.id, items: nextOrders, waiterName: store.kassirSession?.name })
+                }).catch(() => {});
+                store.fetchSmartTables();
+            }
             
             if (cancelledQty > 0) {
-                // Send return transaction
-                fetch("/api/eviko/returns", {
-                    method: "POST", headers: hdrs,
-                    body: JSON.stringify({
-                        productId: c.item.id,
-                        productName: c.item.name,
-                        quantity: cancelledQty,
-                        unit: c.item.unit,
-                        employee: store.kassirSession?.name || "Kassir"
-                    })
-                }).catch(() => {});
+                // ⚠️ FIX: /api/eviko/returns faqat HAQIQATAN TO'LANGAN cheklar uchun ishlatiladi (SalesReturn).
+                // Stoldagi buyurtma hali to'lanmagan — bu faqat buyurtma tahrirlash (bekor qilish),
+                // shuning uchun returns API chaqirish xato. Faqat oshxona cheki chiqaramiz.
 
                 // Print cancellation to kitchen if it was already printed
                 const printedCancelledQty = Math.max(0, (c.printedQty || 0) - newQty);
                 if (printedCancelledQty > 0 && c.item?.printerIp) {
                     const now = new Date();
                     const timeStr = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
-                    fetch("/api/eviko/print", {
-                        method: "POST", headers: { "Content-Type": "application/json", ...(store.kassirSession?.token || store.deviceSession?.token ? { "Authorization": `Bearer ${store.kassirSession?.token || store.deviceSession?.token}` } : {}) },
-                        body: JSON.stringify({
-                            printerIp: c.item.printerIp,
-                            port: 9100,
-                            receiptType: "kitchen",
-                            tableName: selTable.name,
-                            time: timeStr,
-                            items: [{
-                                name: c.isSaboy ? `📦 ${c.item.name} (- Saboy -)` : c.item.name,
-                                qty: printedCancelledQty,
-                                price: c.item.price,
-                                unit: c.item.unit
-                            }],
-                            total: c.item.price * printedCancelledQty,
-                            isCancellation: true
-                        })
-                    }).catch(() => {});
+                    sendPrintJob({
+                        printerIp: c.item.printerIp,
+                        port: 9100,
+                        receiptType: "kitchen",
+                        tableName: selTable.name,
+                        time: timeStr,
+                        items: [{
+                            name: c.isSaboy ? `📦 ${c.item.name} (- Saboy -)` : c.item.name,
+                            qty: printedCancelledQty,
+                            price: c.item.price,
+                            unit: c.item.unit
+                        }],
+                        total: c.item.price * printedCancelledQty,
+                        isCancellation: true
+                    }, hdrs).catch(() => {});
                 }
             }
             
-            store.fetchSmartTables();
+            if (selTable.status !== "free") {
+                store.fetchSmartTables();
+            }
         };
 
         if (delta < 0) { requireCancelCode(updateLocalAndDb); } 
@@ -1625,15 +2330,16 @@ export default function UbtPosPage() {
         localStorage.setItem("ubt_pos_twOrders", JSON.stringify(twOrders));
     }, [twOrders, isTwLoaded]);
 
-    // saveTwOrders: POST paid takeaway order to DB (Transaction). Does NOT refresh local list —
-    // local pending orders are managed in session state via setTwOrders directly.
+    // saveTwOrders: POST paid takeaway order to DB (Transaction). Fallback to offline storage if network fails
     const saveTwOrders = async (cartItems: CartItem[], custName: string, custPhone: string, payMethod: string, customerId?: string, payments?: {method: string; amount: number}[]) => {
         const token = store.kassirSession?.token || store.deviceSession?.token;
         const hdrs: Record<string, string> = { "Content-Type": "application/json" };
         if (token) hdrs["Authorization"] = `Bearer ${token}`;
         const total = Math.round(cartItems.reduce((s, c) => s + c.item.price * c.qty, 0));
+        let savedOnline = false;
+
         try {
-            await fetch("/api/eviko/takeaway", {
+            const res = await fetch("/api/eviko/takeaway", {
                 method: "POST", headers: hdrs,
                 body: JSON.stringify({
                     name: custName, phone: custPhone,
@@ -1645,19 +2351,46 @@ export default function UbtPosPage() {
                     waiterName: store.kassirSession?.name,
                 }),
             });
-        } catch {}
-        // Local state is NOT refreshed from DB here — the caller removes the paid order
-        // from twOrders directly so it disappears immediately without reappearing.
+            if (res.ok) savedOnline = true;
+        } catch (e) {
+            console.warn("[saveTwOrders] Serverga ulanish xatosi:", e);
+        }
+
+        if (!savedOnline) {
+            try {
+                await addOfflineOrder({
+                    tableName: `S soboy: ${custName || "Mijoz"}`,
+                    waiterName: store.kassirSession?.name || "Kassir",
+                    items: cartItems.filter((c: any) => c?.item).map((c: any) => ({
+                        id: c.item.id,
+                        name: c.item.name,
+                        qty: c.qty,
+                        price: c.item.price,
+                        printerIp: (c.item as any)?.printerIp,
+                    })),
+                    paymentMethod: payMethod,
+                    payments,
+                    total,
+                    customerId: customerId || null,
+                });
+                setPendingOfflineCount(prev => prev + 1);
+                setIsOnline(false);
+            } catch (err) {
+                console.error("[saveTwOrders offline save err]", err);
+            }
+        }
     };
 
-    // saveDlOrders: POST to /api/eviko/yetkazish then update local state
+    // saveDlOrders: POST to /api/eviko/yetkazish then update local state. Fallback to offline storage
     const saveDlOrders = async (cartItems: CartItem[], custName: string, custPhone: string, custAddr: string, payMethod: string, customerId?: string, payments?: {method: string; amount: number}[]) => {
         const token = store.kassirSession?.token || store.deviceSession?.token;
         const hdrs: Record<string, string> = { "Content-Type": "application/json" };
         if (token) hdrs["Authorization"] = `Bearer ${token}`;
         const total = Math.round(cartItems.reduce((s, c) => s + c.item.price * c.qty, 0));
+        let savedOnline = false;
+
         try {
-            await fetch("/api/eviko/yetkazish", {
+            const res = await fetch("/api/eviko/yetkazish", {
                 method: "POST", headers: hdrs,
                 body: JSON.stringify({
                     customerName: custName, customerPhone: custPhone, address: custAddr,
@@ -1668,7 +2401,35 @@ export default function UbtPosPage() {
                     customerId,
                 }),
             });
-        } catch {}
+            if (res.ok) savedOnline = true;
+        } catch (e) {
+            console.warn("[saveDlOrders] Serverga ulanish xatosi:", e);
+        }
+
+        if (!savedOnline) {
+            try {
+                await addOfflineOrder({
+                    tableName: `Dostavka: ${custName || "Mijoz"} (${custAddr || ""})`,
+                    waiterName: store.kassirSession?.name || "Kassir",
+                    items: cartItems.filter((c: any) => c?.item).map((c: any) => ({
+                        id: c.item.id,
+                        name: c.item.name,
+                        qty: c.qty,
+                        price: c.item.price,
+                        printerIp: (c.item as any)?.printerIp,
+                    })),
+                    paymentMethod: payMethod,
+                    payments,
+                    total,
+                    customerId: customerId || null,
+                });
+                setPendingOfflineCount(prev => prev + 1);
+                setIsOnline(false);
+            } catch (err) {
+                console.error("[saveDlOrders offline save err]", err);
+            }
+        }
+
         // Add to local state immediately (optimistic)
         const now = new Date();
         const timeStr = `${String(now.getHours()).padStart(2,"0")}:${String(now.getMinutes()).padStart(2,"0")}`;
@@ -1717,8 +2478,32 @@ export default function UbtPosPage() {
         if (token) hdrs["Authorization"] = `Bearer ${token}`;
         try {
             const res = await fetch("/api/eviko/shifts/current", { headers: hdrs });
-            const data = await res.json();
-            setCurrentShift(data.shift || null);
+            if (res.ok) {
+                const data = await res.json();
+                setCurrentShift(data.shift || null);
+                if (data.shift) {
+                    saveMasterCache("current_shift", data.shift);
+                    try { localStorage.setItem("pos_current_shift", JSON.stringify(data.shift)); } catch {}
+                } else {
+                    saveMasterCache("current_shift", null);
+                    try { localStorage.removeItem("pos_current_shift"); } catch {}
+                }
+                setShiftChecked(true);
+                return;
+            }
+        } catch {}
+
+        // Tarmoq ishlamasa (offline) — keshdan tiklaymiz
+        try {
+            const cachedShift = await getMasterCache<any>("current_shift");
+            if (cachedShift) {
+                setCurrentShift(cachedShift);
+            } else {
+                const local = localStorage.getItem("pos_current_shift");
+                if (local) {
+                    setCurrentShift(JSON.parse(local));
+                }
+            }
         } catch {}
         setShiftChecked(true);
     };
@@ -1728,24 +2513,54 @@ export default function UbtPosPage() {
         const token = store.kassirSession?.token || store.deviceSession?.token;
         const hdrs: Record<string, string> = { "Content-Type": "application/json" };
         if (token) hdrs["Authorization"] = `Bearer ${token}`;
+        const staffName = store.kassirSession?.name || store.deviceSession?.name || "Kassir";
+        const initCash = parseFloat(shiftInitialCash) || 0;
+
         try {
             const res = await fetch("/api/eviko/shifts/open", {
                 method: "POST", headers: hdrs,
                 body: JSON.stringify({
-                    initialCash: parseFloat(shiftInitialCash) || 0,
-                    staffName: store.kassirSession?.name || store.deviceSession?.name || "Kassir"
+                    initialCash: initCash,
+                    staffName
                 })
             });
-            const data = await res.json();
             if (res.ok) {
+                const data = await res.json();
                 setCurrentShift(data.shift);
+                saveMasterCache("current_shift", data.shift);
+                try { localStorage.setItem("pos_current_shift", JSON.stringify(data.shift)); } catch {}
                 setShowOpenShift(false);
                 setShiftInitialCash("");
+                setShiftLoading(false);
+                return;
             } else {
-                alert(data.error || "Xatolik yuz berdi");
+                const data = await res.json().catch(() => ({}));
+                if (res.status !== 502 && res.status !== 503 && res.status !== 504) {
+                    alert(data.error || "Xatolik yuz berdi");
+                    setShiftLoading(false);
+                    return;
+                }
             }
-        } catch {}
+        } catch (e) {
+            console.warn("[handleOpenShift] Tarmoq xatosi, oflayn smena ochilmoqda...", e);
+        }
+
+        // Offline smena ochish fallback
+        const offlineShift = {
+            id: `OFFLINE-SHIFT-${Date.now()}`,
+            staffName,
+            initialCash: initCash,
+            startTime: new Date().toISOString(),
+            status: "open",
+            isOffline: true,
+        };
+        setCurrentShift(offlineShift as any);
+        saveMasterCache("current_shift", offlineShift);
+        try { localStorage.setItem("pos_current_shift", JSON.stringify(offlineShift)); } catch {}
+        setShowOpenShift(false);
+        setShiftInitialCash("");
         setShiftLoading(false);
+        alert("🟢 Oflayn rejimda smena ochildi! Savdolar lokal xotirada saqlanadi.");
     };
 
     const handleCloseShift = async () => {
@@ -1753,41 +2568,55 @@ export default function UbtPosPage() {
         const token = store.kassirSession?.token || store.deviceSession?.token;
         const hdrs: Record<string, string> = { "Content-Type": "application/json" };
         if (token) hdrs["Authorization"] = `Bearer ${token}`;
+        const actCash = parseFloat(shiftActualCash) || 0;
+
         try {
-            const res = await fetch("/api/eviko/shifts/close", {
-                method: "POST", headers: hdrs,
-                body: JSON.stringify({
-                    shiftId: currentShift?.id,
-                    actualCash: parseFloat(shiftActualCash) || 0
-                })
-            });
-            const data = await res.json();
-            if (res.ok) {
-                setCurrentShift(null);
-                setShowCloseShift(false);
-                setShiftActualCash("");
-                // Show Z-report summary
-                const s = data.shift;
-                const dur = s.endTime && s.startTime
-                    ? Math.round((new Date(s.endTime).getTime() - new Date(s.startTime).getTime()) / 60000)
-                    : 0;
-                alert(`✅ SMENA YOPILDI (Z-OTCHYOT)\n\n` +
-                    `📅 Davomiyligi: ${Math.floor(dur/60)}h ${dur%60}m\n` +
-                    `💰 Savdo jami: ${fmt(s.salesTotal)}\n` +
-                    `🏦 Naqd pul: ${fmt(s.salesTotal - s.cardTotal - s.mixedTotal)}\n` +
-                    `💳 Terminal: ${fmt(s.cardTotal)}\n` +
-                    `🔀 Aralash: ${fmt(s.mixedTotal)}\n` +
-                    `📤 Xarajatlar: ${fmt(s.expensesTotal)}\n` +
-                    `─────────────────\n` +
-                    `🧾 Kutilgan naqd: ${fmt(s.expectedCash)}\n` +
-                    `💵 Haqiqiy naqd: ${fmt(s.actualCash)}\n` +
-                    `${s.difference >= 0 ? "✅" : "❌"} Farq: ${s.difference >= 0 ? "+" : ""}${fmt(s.difference)}`
-                );
-            } else {
-                alert(data.error || "Xatolik yuz berdi");
+            if (currentShift?.id && !String(currentShift.id).startsWith("OFFLINE-")) {
+                const res = await fetch("/api/eviko/shifts/close", {
+                    method: "POST", headers: hdrs,
+                    body: JSON.stringify({
+                        shiftId: currentShift?.id,
+                        actualCash: actCash
+                    })
+                });
+                if (res.ok) {
+                    const data = await res.json();
+                    setCurrentShift(null);
+                    saveMasterCache("current_shift", null);
+                    try { localStorage.removeItem("pos_current_shift"); } catch {}
+                    setShowCloseShift(false);
+                    setShiftActualCash("");
+                    // Show Z-report summary
+                    const s = data.shift;
+                    const dur = s.endTime && s.startTime
+                        ? Math.round((new Date(s.endTime).getTime() - new Date(s.startTime).getTime()) / 60000)
+                        : 0;
+                    alert(`✅ SMENA YOPILDI (Z-OTCHYOT)\n\n` +
+                        `📅 Davomiyligi: ${Math.floor(dur/60)}h ${dur%60}m\n` +
+                        `💰 Savdo jami: ${fmt(s.salesTotal)}\n` +
+                        `🏦 Naqd pul: ${fmt(s.salesTotal - s.cardTotal - s.mixedTotal)}\n` +
+                        `💳 Terminal: ${fmt(s.cardTotal)}\n` +
+                        `🔀 Aralash: ${fmt(s.mixedTotal)}\n` +
+                        `📤 Xarajatlar: ${fmt(s.expensesTotal)}\n` +
+                        `─────────────────\n` +
+                        `🧾 Kutilgan naqd: ${fmt(s.expectedCash)}\n` +
+                        `💵 Haqiqiy naqd: ${fmt(s.actualCash)}\n` +
+                        `${s.difference >= 0 ? "✅" : "❌"} Farq: ${s.difference >= 0 ? "+" : ""}${fmt(s.difference)}`
+                    );
+                    setShiftLoading(false);
+                    return;
+                }
             }
         } catch {}
+
+        // Offline yoki xatolikda lokal yopish
+        setCurrentShift(null);
+        saveMasterCache("current_shift", null);
+        try { localStorage.removeItem("pos_current_shift"); } catch {}
+        setShowCloseShift(false);
+        setShiftActualCash("");
         setShiftLoading(false);
+        alert(`✅ OFLAYN SMENA YOPILDI\n\nHaqiqiy kiritilgan naqd: ${fmt(actCash)} so'm`);
     };
 
 
@@ -1923,12 +2752,14 @@ export default function UbtPosPage() {
 
     // ─── Multi-Shot (Split Bill) state ────────────────────────────────────────
     const [tableShotMap, setTableShotMap] = useState<Record<string, TableShotState>>({});
+    const [tableOrdersLoading, setTableOrdersLoading] = useState<string | null>(null);
 
     // Fetch table orders from DB for a specific table
     const fetchTableOrdersFromDB = useCallback(async (tableId: string) => {
         const token = store.kassirSession?.token || store.deviceSession?.token;
         const hdrs: Record<string, string> = {};
         if (token) hdrs["Authorization"] = `Bearer ${token}`;
+        setTableOrdersLoading(tableId);
         try {
             const res = await fetch(`/api/eviko/orders-db?tableId=${tableId}&_t=${Date.now()}`, { 
                 headers: hdrs,
@@ -1936,19 +2767,69 @@ export default function UbtPosPage() {
             });
             if (res.ok) {
                 const data = await res.json();
-                const items = Array.isArray(data.items) ? data.items : [];
-                // BUGFIX: DB bo'sh qaytarsa (race condition — POST hali saqlanmagan),
-                // local stateni o'chirmaylik — foydalanuvchi taomlarini saqlab qolamiz
+                const rawItems = Array.isArray(data.items) ? data.items : [];
+                // Har bir taomni standart { item, qty, shotId, isSaboy, printedQty } formatiga keltirish
+                const normalized = rawItems
+                    .filter((ci: any) => ci.item?.id || ci.id)
+                    .map((ci: any) => ({
+                        item: ci.item ?? {
+                            id: ci.id ?? "",
+                            name: ci.name ?? "",
+                            price: ci.price ?? 0,
+                            unit: ci.unit || "ta",
+                            categoryId: ci.categoryId || "",
+                            inStock: true,
+                        },
+                        qty: ci.qty ?? 1,
+                        shotId: ci.shotId ?? 1,
+                        isSaboy: Boolean(ci.isSaboy),
+                        printedQty: ci.printedQty ?? 0,
+                    }));
+
                 setTableOrders(prev => {
-                    const localItems = prev[tableId] || [];
-                    // DB dan ma'lumot kelgan bo'lsa — ishonchli, uni ko'rsatamiz
-                    // DB bo'sh qaytgan bo'lsa lekin local da bor bo'lsa — localdan foydalanamiz
-                    if (items.length === 0 && localItems.length > 0) return prev;
-                    return { ...prev, [tableId]: items };
+                    const currentLocal = prev[tableId] || [];
+                    if (normalized.length > 0) {
+                        // DB ma'lumotlari bilan local state ni xavfsiz birlashtirish:
+                        // Foydalanuvchi ayni paytda bosgan yangi taomlar yoki oshirilgan miqdorlar aslo yo'qolib ketmasin!
+                        const merged = [...normalized];
+                        currentLocal.forEach((loc: any) => {
+                            const ex = merged.find((m: any) => 
+                                (m.item?.id || m.id) === (loc.item?.id || loc.id) &&
+                                Boolean(m.isSaboy) === Boolean(loc.isSaboy) &&
+                                (m.shotId || 1) === (loc.shotId || 1)
+                            );
+                            if (ex) {
+                                if (loc.qty > ex.qty) {
+                                    ex.qty = loc.qty;
+                                }
+                            } else {
+                                // DB ga hali tushib ulgurmagan yangi urilgan taom bo'lsa — uni saqlab qolamiz!
+                                merged.push(loc);
+                            }
+                        });
+                        return { ...prev, [tableId]: merged };
+                    }
+
+                    // DB bo'sh bo'lsa:
+                    // Agar stol ochiq va lokalda taomlar bo'lsa — ularni aslo o'chirmaymiz!
+                    if (currentLocal.length > 0) {
+                        return prev;
+                    }
+
+                    // Stol haqiqatan ham "free" bo'lsa va hozir tanlanmagan bo'lsa — tozalaymiz
+                    const tableState = store.smartTables?.find(t => t.id === tableId);
+                    if (!tableState || tableState.status === "free") {
+                        const cleaned = { ...prev };
+                        delete cleaned[tableId];
+                        return cleaned;
+                    }
+                    return prev;
                 });
             }
-        } catch {}
-    }, [store.kassirSession, store.deviceSession, setTableOrders]);
+        } catch {} finally {
+            setTableOrdersLoading(null);
+        }
+    }, [store.kassirSession, store.deviceSession, store.smartTables, setTableOrders]);
 
     const saveTableOrders = async (orders: Record<string, any[]>, tableId?: string, newItems?: any[]) => {
         // Sync to local state immediately
@@ -2238,8 +3119,9 @@ export default function UbtPosPage() {
         // Printer status (90 seconds)
         const pi = setInterval(() => fetchPrinterStatus(), 90000);
 
-        // Session validation (60 seconds)
+        // Session validation (60 seconds) — faqat online holatda tekshiriladi
         const si = setInterval(async () => {
+            if (!isOnline) return;
             const sess = useStore.getState().kassirSession;
             if (sess?.id && sess?.sessionToken) {
                 try {
@@ -2247,10 +3129,12 @@ export default function UbtPosPage() {
                         method: "POST",
                         body: JSON.stringify({ staffId: sess.id, sessionToken: sess.sessionToken })
                     });
-                    const d = await res.json();
-                    if (d.valid === false) {
-                        useStore.getState().setKassirSession(null);
-                        window.location.href = "/kassa/login?lock=1";
+                    if (res.ok) {
+                        const d = await res.json();
+                        if (d.valid === false) {
+                            useStore.getState().setKassirSession(null);
+                            window.location.href = "/kassa/login?lock=1";
+                        }
                     }
                 } catch {}
             }
@@ -2279,21 +3163,21 @@ export default function UbtPosPage() {
         };
     }, [store, fetchTwAndDlOrders]);
 
-    // ─── Ochiq stol buyurtmalarini DB'dan har 10 soniyada yangilash ─────────────
-    // (boshqa qurilmadan — ofitsiant plansheti, boshqa kassa — qo'shilgan taomlar avtomatik ko'rinadi)
+    // ─── Ochiq stol buyurtmalarini DB'dan har 4 soniyada yangilash ─────────────
+    // (boshqa qurilmadan — ofitsiant plansheti, boshqa kassa — qo'shilgan taomlar tez ko'rinadi)
     useEffect(() => {
-        if (!selTable) return;
+        if (!selTable || !isOnline) return;
         const tableId = selTable.id;
         const interval = setInterval(() => {
             fetchTableOrdersFromDB(tableId);
-        }, 10000);
+        }, 4000);
         return () => clearInterval(interval);
-    }, [selTable?.id, fetchTableOrdersFromDB]);
+    }, [selTable?.id, fetchTableOrdersFromDB, isOnline]);
 
     // ─── Tables yangilanganda yopilgan/bo'sh stollarni localStorage'dan tozalash ──
-    // (To'lov qilingan stol buyurtmalari eski keshda qolmasin)
+    // (To'lov qilingan stol buyurtmalari eski keshda qolmasin. Oflaynda esa buyurtmalarga tegilmaydi)
     useEffect(() => {
-        if (!store.smartTables.length) return;
+        if (!store.smartTables.length || !isOnline) return;
         const freeTables = new Set(
             store.smartTables.filter(t => t.status === "free").map(t => t.id)
         );
@@ -2302,6 +3186,8 @@ export default function UbtPosPage() {
             const cleaned = { ...prev };
             let changed = false;
             freeTables.forEach(id => {
+                // MUHIM: Hozir ochiq turgan stolni aslo o'chirma! Foydalanuvchi taom urayotgan bo'lishi mumkin
+                if (selTable && selTable.id === id) return;
                 if (cleaned[id] && cleaned[id].length > 0) {
                     delete cleaned[id];
                     changed = true;
@@ -2309,7 +3195,7 @@ export default function UbtPosPage() {
             });
             return changed ? cleaned : prev;
         });
-    }, [store.smartTables, setTableOrders]);
+    }, [store.smartTables, setTableOrders, selTable?.id]);
 
     // Fullscreen state listener
     useEffect(() => {
@@ -2415,6 +3301,11 @@ export default function UbtPosPage() {
     };
 
     const handleTablePayDirect = async (method: string, customerId?: string) => {
+        if (!currentShift && shiftChecked) {
+            alert("⚠️ Smena ochilmagan!\n\nTo'lovlarni qabul qilish va kassa hisobotlarini to'g'ri yuritish uchun avval smenani oching.");
+            setShowOpenShift(true);
+            return;
+        }
         if (!selTable) return;
         setTablePayLoading(true);
         const allOrders = tableOrders[selTable.id] || [];
@@ -2433,32 +3324,60 @@ export default function UbtPosPage() {
             ? Math.round(subtotal + timeFee)
             : Math.round(subtotal * (1 + svcPct));
         
-        try {
-            const payRes = await fetch("/api/eviko/pay", {
-                method: "POST", headers: hdrs,
-                body: JSON.stringify({
+        let paidOnline = false;
+        if (isOnline) {
+            try {
+                const payRes = await fetch("/api/eviko/pay", {
+                    method: "POST", headers: hdrs,
+                    body: JSON.stringify({
+                        tableId: selTable.id,
+                        items: activeOrders.filter((c: any) => c?.item).map((c: any) => ({ menuItemId: c.item.id, name: c.item.name, qty: c.qty, price: c.item.price })),
+                        paymentMethod: method,
+                        customerId,
+                        total: subtotal,
+                        waiterName: store.kassirSession?.name,
+                        tableLabel: selTable.name,
+                        serviceFee: isTimeBased ? 0 : svcPct,
+                        extraFeeAmount: isTimeBased && timeFee > 0 ? timeFee : undefined,
+                    }),
+                });
+                if (payRes.ok) {
+                    paidOnline = true;
+                } else if (payRes.status !== 502 && payRes.status !== 503 && payRes.status !== 504) {
+                    const errData = await payRes.json().catch(() => ({}));
+                    alert(errData.error || "To'lov amalga oshmadi. Qayta urinib ko'ring.");
+                    setTablePayLoading(false);
+                    return;
+                }
+            } catch (payErr) {
+                console.warn("[handleTablePayDirect] Server xatosi, oflayn saqlashga o'tilmoqda...", payErr);
+            }
+        }
+
+        if (!paidOnline) {
+            try {
+                await addOfflineOrder({
                     tableId: selTable.id,
-                    items: activeOrders.filter((c: any) => c?.item).map((c: any) => ({ menuItemId: c.item.id, name: c.item.name, qty: c.qty, price: c.item.price })),
+                    tableName: selTable.name,
+                    waiterName: store.kassirSession?.name || "Kassir",
+                    items: activeOrders.filter((c: any) => c?.item).map((c: any) => ({
+                        id: c.item.id,
+                        name: c.item.name,
+                        qty: c.qty,
+                        price: c.item.price,
+                        printerIp: (c.item as any).printerIp,
+                    })),
                     paymentMethod: method,
-                    customerId,
                     total: subtotal,
-                    waiterName: store.kassirSession?.name,
-                    tableLabel: selTable.name,
                     serviceFee: isTimeBased ? 0 : svcPct,
                     extraFeeAmount: isTimeBased && timeFee > 0 ? timeFee : undefined,
-                }),
-            });
-            if (!payRes.ok) {
-                const errData = await payRes.json().catch(() => ({}));
-                alert(errData.error || "To'lov amalga oshmadi. Qayta urinib ko'ring.");
-                setTablePayLoading(false);
-                return;
+                    customerId: customerId || null,
+                });
+                setPendingOfflineCount(prev => prev + 1);
+                setIsOnline(false);
+            } catch (storeErr) {
+                console.error("[OFFLINE SAVE ERR]", storeErr);
             }
-        } catch (payErr) {
-            console.error("[handleTablePayDirect]", payErr);
-            alert("Server bilan bog'lanishda xatolik. Internet aloqasini tekshiring.");
-            setTablePayLoading(false);
-            return;
         }
         // ✅ To'lov muvaffaqiyatli — buyurtmalarni o'chirish va UI yangilash
         // 🗳️ Update cart orders in DB to only delete the paid shot
@@ -2478,29 +3397,29 @@ export default function UbtPosPage() {
         if (cashierPrinter && activeOrders.length > 0) {
             const now = new Date();
             const timeStr = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
-            fetch("/api/eviko/print", {
-                method: "POST", headers: { "Content-Type": "application/json", ...(store.kassirSession?.token || store.deviceSession?.token ? { "Authorization": `Bearer ${store.kassirSession?.token || store.deviceSession?.token}` } : {}) },
-                body: JSON.stringify({
-                    printerIp: cashierPrinter.ip, port: cashierPrinter.port,
-                    receiptType: "client",
-                    tableName: selTable.name,
-                    tableZone: selTable.zone || "",
-                    tableType: "Na stol",
-                    waiter: store.kassirSession?.name || "",
-                    time: timeStr,
-                    orderNum: Math.floor(Math.random() * 9000) + 1000,
-                    servicePercent: isTimeBased ? 0 : (selTable.serviceFee ?? 0),
-                    paymentMethod: method,
-                    cashAmount: method === "Naqd" ? grandTotal : 0,
-                    cardAmount: method === "Karta" ? grandTotal : 0,
-                    items: activeOrders.filter((c: any) => c?.item).map((c: any) => ({ name: c.item.name, qty: c.qty, price: c.item.price, unit: c.item.unit })),
-                    total: grandTotal,
-                }),
-            }).catch(() => {});
+            sendPrintJob({
+                printerIp: cashierPrinter.ip, port: cashierPrinter.port,
+                receiptType: "client",
+                tableName: selTable.name,
+                tableZone: selTable.zone || "",
+                tableType: "Na stol",
+                waiter: store.kassirSession?.name || "",
+                time: timeStr,
+                orderNum: Math.floor(Math.random() * 9000) + 1000,
+                servicePercent: isTimeBased ? 0 : (selTable.serviceFee ?? 0),
+                paymentMethod: method,
+                cashAmount: method === "Naqd" ? grandTotal : 0,
+                cardAmount: method === "Karta" ? grandTotal : 0,
+                items: activeOrders.filter((c: any) => c?.item).map((c: any) => ({ name: c.item.name, qty: c.qty, price: c.item.price, unit: c.item.unit })),
+                total: grandTotal,
+            }, hdrs).catch(() => {});
         }
         if (remainingOrders.length === 0) {
             const updated = { ...tableOrders }; delete updated[selTable.id];
             setTableOrders(updated);
+            useStore.setState(s => ({
+                smartTables: s.smartTables.map(t => t.id === selTable.id ? { ...t, status: "free", amount: 0 } : t)
+            }));
             setSelTable(null);
             setActiveShot(1);
         } else {
@@ -2515,6 +3434,11 @@ export default function UbtPosPage() {
 
     // ─── Multi-shot payment ───────────────────────────────────────────────────
     const handleShotPay = async (method: string, customerId?: string) => {
+        if (!currentShift && shiftChecked) {
+            alert("⚠️ Smena ochilmagan!\n\nTo'lovlarni qabul qilish va kassa hisobotlarini to'g'ri yuritish uchun avval smenani oching.");
+            setShowOpenShift(true);
+            return;
+        }
         if (!selTable) return;
         const shotState = tableShotMap[selTable.id];
         if (!shotState) { return handleTablePayDirect(method, customerId); }
@@ -2535,31 +3459,60 @@ export default function UbtPosPage() {
             ? Math.round(subtotal + timeFee)
             : Math.round(subtotal * (1 + svcPct));
 
-        try {
-            const payRes = await fetch("/api/eviko/pay", {
-                method: "POST", headers: hdrs,
-                body: JSON.stringify({
+        let paidOnline = false;
+        if (isOnline) {
+            try {
+                const payRes = await fetch("/api/eviko/pay", {
+                    method: "POST", headers: hdrs,
+                    body: JSON.stringify({
+                        tableId: selTable.id,
+                        items: activeShotObj.cart.filter((c: any) => c?.item).map((c: any) => ({ menuItemId: c.item.id, name: c.item.name, qty: c.qty, price: c.item.price })),
+                        paymentMethod: method,
+                        customerId,
+                        total: subtotal,
+                        waiterName: store.kassirSession?.name,
+                        tableLabel: `${selTable.name} / ${activeShotObj.label}`,
+                        serviceFee: isTimeBased ? 0 : svcPct,
+                        extraFeeAmount: isTimeBased && timeFee > 0 ? timeFee : undefined,
+                    }),
+                });
+                if (payRes.ok) {
+                    paidOnline = true;
+                } else if (payRes.status !== 502 && payRes.status !== 503 && payRes.status !== 504) {
+                    const errData = await payRes.json().catch(() => ({}));
+                    alert(errData.error || "To'lov amalga oshmadi. Qayta urinib ko'ring.");
+                    setTablePayLoading(false);
+                    return;
+                }
+            } catch (payErr) {
+                console.warn("[handleShotPay] Server xatosi, oflayn saqlashga o'tilmoqda...", payErr);
+            }
+        }
+
+        if (!paidOnline) {
+            try {
+                await addOfflineOrder({
                     tableId: selTable.id,
-                    items: activeShotObj.cart.filter((c: any) => c?.item).map((c: any) => ({ menuItemId: c.item.id, name: c.item.name, qty: c.qty, price: c.item.price })),
+                    tableName: `${selTable.name} / ${activeShotObj.label}`,
+                    waiterName: store.kassirSession?.name || "Kassir",
+                    items: activeShotObj.cart.filter((c: any) => c?.item).map((c: any) => ({
+                        id: c.item.id,
+                        name: c.item.name,
+                        qty: c.qty,
+                        price: c.item.price,
+                        printerIp: (c.item as any).printerIp,
+                    })),
                     paymentMethod: method,
-                    customerId,
                     total: subtotal,
-                    waiterName: store.kassirSession?.name,
-                    tableLabel: `${selTable.name} / ${activeShotObj.label}`,
                     serviceFee: isTimeBased ? 0 : svcPct,
                     extraFeeAmount: isTimeBased && timeFee > 0 ? timeFee : undefined,
-                }),
-            });
-            if (!payRes.ok) {
-                const errData = await payRes.json().catch(() => ({}));
-                alert(errData.error || "To'lov amalga oshmadi. Qayta urinib ko'ring.");
-                setTablePayLoading(false);
-                return;
+                    customerId: customerId || null,
+                });
+                setPendingOfflineCount(prev => prev + 1);
+                setIsOnline(false);
+            } catch (e) {
+                console.error("[OFFLINE SHOT SAVE ERR]", e);
             }
-        } catch {
-            alert("Server bilan bog'lanishda xatolik.");
-            setTablePayLoading(false);
-            return;
         }
 
         // Chek chop etish (faqat shu shot uchun)
@@ -2568,22 +3521,19 @@ export default function UbtPosPage() {
         if (shotPrinter && activeShotObj.cart.length > 0) {
             const now = new Date();
             const timeStr = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
-            fetch("/api/eviko/print", {
-                method: "POST", headers: { "Content-Type": "application/json", ...(store.kassirSession?.token || store.deviceSession?.token ? { "Authorization": `Bearer ${store.kassirSession?.token || store.deviceSession?.token}` } : {}) },
-                body: JSON.stringify({
-                    printerIp: shotPrinter.ip, port: shotPrinter.port, receiptType: "client",
-                    tableName: `${selTable.name} / ${activeShotObj.label}`,
-                    tableZone: selTable.zone || "", tableType: "Na stol",
-                    waiter: store.kassirSession?.name || "",
-                    time: timeStr, orderNum: Math.floor(Math.random() * 9000) + 1000,
-                    servicePercent: isTimeBased ? 0 : (selTable.serviceFee ?? 0),
-                    paymentMethod: method,
-                    cashAmount: method === "Naqd" ? grandTotal : 0,
-                    cardAmount: method === "Karta" ? grandTotal : 0,
-                    items: activeShotObj.cart.filter((c: any) => c?.item).map((c: any) => ({ name: c.item.name, qty: c.qty, price: c.item.price, unit: c.item.unit })),
-                    total: grandTotal,
-                }),
-            }).catch(() => {});
+            sendPrintJob({
+                printerIp: shotPrinter.ip, port: shotPrinter.port, receiptType: "client",
+                tableName: `${selTable.name} / ${activeShotObj.label}`,
+                tableZone: selTable.zone || "", tableType: "Na stol",
+                waiter: store.kassirSession?.name || "",
+                time: timeStr, orderNum: Math.floor(Math.random() * 9000) + 1000,
+                servicePercent: isTimeBased ? 0 : (selTable.serviceFee ?? 0),
+                paymentMethod: method,
+                cashAmount: method === "Naqd" ? grandTotal : 0,
+                cardAmount: method === "Karta" ? grandTotal : 0,
+                items: activeShotObj.cart.filter((c: any) => c?.item).map((c: any) => ({ name: c.item.name, qty: c.qty, price: c.item.price, unit: c.item.unit })),
+                total: grandTotal,
+            }, hdrs).catch(() => {});
         }
 
         // Ushbu shotni paid deb belgilash
@@ -2824,9 +3774,9 @@ export default function UbtPosPage() {
     ] as any;
 
     return (
-    <PosCtx.Provider value={{ lang, dark }}>
+    <PosCtx.Provider value={{ lang, dark, uiMode, setUiMode }}>
         <div 
-            className={`h-screen flex flex-col overflow-hidden select-none ${dark ? "dark" : ""} ${!posBg ? th.bg(dark) : (dark ? "text-slate-200" : "text-slate-800")}`}
+            className={`h-screen flex flex-col overflow-hidden select-none relative ${!posBg ? th.bg(dark) : (dark ? "text-white" : "text-slate-800")}`}
             style={
                 posBg 
                 ? (posBg.includes("gradient"))
@@ -2837,9 +3787,150 @@ export default function UbtPosPage() {
                 : {}
             }
         >
-            {showScreensaver && (
-                <LockScreensaver onUnlock={() => router.replace("/kassa/login?lock=1")} />
+            {/* Dark mode overlay — posBg ustiga qoraytirilgan qatlam */}
+            {dark && posBg && (
+                <div className="absolute inset-0 bg-black/65 backdrop-blur-[1px] pointer-events-none z-0" />
             )}
+            {showScreensaver && (
+                <LockScreensaver onUnlock={() => {
+                    setShowScreensaver(false);
+                    router.replace("/kassa/login?lock=1");
+                }} />
+            )}
+
+            {/* ── Wi-Fi Hub & App Mode Modal ───────────────────────────────── */}
+            {showWifiModal && (
+                <div
+                    className="fixed inset-0 z-[200] flex items-center justify-center bg-black/70 backdrop-blur-sm"
+                    onClick={() => setShowWifiModal(false)}
+                >
+                    <div
+                        className={`relative w-full max-w-md rounded-3xl shadow-2xl border p-6 ${dark ? "bg-slate-900 border-slate-700" : "bg-white border-slate-200"}`}
+                        onClick={e => e.stopPropagation()}
+                    >
+                        {/* Close */}
+                        <button
+                            onClick={() => setShowWifiModal(false)}
+                            className="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-500/20 hover:bg-slate-500/40 flex items-center justify-center transition-all"
+                        >
+                            <X size={16} className={dark ? "text-white" : "text-slate-700"} />
+                        </button>
+
+                        {/* Title */}
+                        <div className="flex items-center gap-3 mb-5">
+                            <div className="w-10 h-10 rounded-2xl bg-sky-500/20 flex items-center justify-center">
+                                <Wifi size={20} className="text-sky-400" />
+                            </div>
+                            <div>
+                                <h2 className={`font-black text-lg ${dark ? "text-white" : "text-slate-800"}`}>Wi-Fi Hub</h2>
+                                <p className={`text-xs ${dark ? "text-slate-400" : "text-slate-500"}`}>Rejim sozlamalari & Ofitsiant ulanishi</p>
+                            </div>
+                        </div>
+
+                        {/* Mode Switcher */}
+                        <div className={`rounded-2xl p-1 flex gap-1 mb-5 ${dark ? "bg-slate-800" : "bg-slate-100"}`}>
+                            <button
+                                onClick={async () => {
+                                    const ipc = (window as any).ipcAPI;
+                                    if (ipc?.setAppMode) await ipc.setAppMode("hybrid").catch(() => {});
+                                    setCurrentAppMode("hybrid");
+                                    try { localStorage.setItem("pos_app_mode", "hybrid"); } catch {}
+                                }}
+                                className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-bold transition-all ${
+                                    currentAppMode === "hybrid"
+                                        ? "bg-sky-500 text-white shadow-lg shadow-sky-500/30"
+                                        : dark ? "text-slate-400 hover:text-white" : "text-slate-500 hover:text-slate-700"
+                                }`}
+                            >
+                                <span>⚡</span> Gibrid (Lokal Server)
+                            </button>
+                            <button
+                                onClick={async () => {
+                                    const ipc = (window as any).ipcAPI;
+                                    if (ipc?.setAppMode) await ipc.setAppMode("cloud").catch(() => {});
+                                    setCurrentAppMode("cloud");
+                                    try { localStorage.setItem("pos_app_mode", "cloud"); } catch {}
+                                }}
+                                className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-bold transition-all ${
+                                    currentAppMode === "cloud"
+                                        ? "bg-blue-600 text-white shadow-lg shadow-blue-500/30"
+                                        : dark ? "text-slate-400 hover:text-white" : "text-slate-500 hover:text-slate-700"
+                                }`}
+                            >
+                                <span>🌐</span> Sof Online
+                            </button>
+                        </div>
+
+                        {/* Mode description */}
+                        <div className={`rounded-xl p-3 mb-5 text-xs ${dark ? "bg-slate-800/60 text-slate-400" : "bg-slate-50 text-slate-500"}`}>
+                            {currentAppMode === "hybrid" ? (
+                                <p>⚡ <strong className={dark ? "text-sky-400" : "text-sky-600"}>Gibrid rejim:</strong> Internet bo'lmasa ham lokal server orqali ishlaydi. Ofitsiantlar bir xil Wi-Fi da ulanib buyurtma beradi. Internet qayta kelganda avtomatik sinxronlanadi.</p>
+                            ) : (
+                                <p>🌐 <strong className={dark ? "text-blue-400" : "text-blue-600"}>Sof Online rejim:</strong> To'g'ridan-to'g'ri <code>eviko.uz</code> bulut serveriga ulanadi. Internet uzilganda ishlashda muammo bo'lishi mumkin.</p>
+                            )}
+                        </div>
+
+                        {/* QR Code - only in hybrid mode */}
+                        {currentAppMode === "hybrid" && primaryWifiIp && (
+                            <div className="flex flex-col items-center gap-3">
+                                <p className={`text-xs font-semibold ${dark ? "text-slate-300" : "text-slate-600"}`}>
+                                    📱 Ofitsiantlar uchun QR kod
+                                </p>
+                                <div className="bg-white p-3 rounded-2xl shadow-lg">
+                                    <QRCodeSVG value={waiterWifiUrl} size={160} level="H" includeMargin={false} />
+                                </div>
+                                <div className={`flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-mono ${dark ? "bg-slate-800 text-sky-300" : "bg-slate-50 text-blue-700"}`}>
+                                    <span className="truncate max-w-[240px]">{waiterWifiUrl}</span>
+                                    <button
+                                        onClick={() => {
+                                            navigator.clipboard.writeText(waiterWifiUrl).catch(() => {});
+                                            setWifiCopied(true);
+                                            setTimeout(() => setWifiCopied(false), 2000);
+                                        }}
+                                        className="shrink-0"
+                                        title="Nusxa olish"
+                                    >
+                                        {wifiCopied
+                                            ? <Check size={14} className="text-emerald-400" />
+                                            : <Copy size={14} className="opacity-60 hover:opacity-100" />
+                                        }
+                                    </button>
+                                </div>
+                                {localWifiIps.length > 1 && (
+                                    <div className={`flex flex-wrap gap-2 justify-center`}>
+                                        {localWifiIps.map(item => {
+                                            const ipStr = typeof item === "string" ? item : ((item as any)?.address || "");
+                                            if (!ipStr) return null;
+                                            return (
+                                                <button
+                                                    key={ipStr}
+                                                    onClick={() => setPrimaryWifiIp(ipStr)}
+                                                    className={`text-[10px] px-2.5 py-1 rounded-full border font-mono transition-all ${
+                                                        ipStr === primaryWifiIp
+                                                            ? "bg-sky-500 text-white border-sky-500"
+                                                            : dark ? "border-slate-600 text-slate-400 hover:border-sky-500 hover:text-sky-400"
+                                                            : "border-slate-200 text-slate-500 hover:border-sky-500 hover:text-sky-600"
+                                                    }`}
+                                                >
+                                                    {ipStr}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {currentAppMode === "hybrid" && !primaryWifiIp && (
+                            <div className={`text-center text-xs py-4 ${dark ? "text-slate-500" : "text-slate-400"}`}>
+                                <Wifi size={24} className="mx-auto mb-2 opacity-30" />
+                                <p>Wi-Fi IP aniqlanmadi.<br/>Tarmoqqa ulanib qaytadan urinib ko'ring.</p>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            )}
+
             {cancelPrompt && (
                 <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
                     <div className={`rounded-2xl shadow-2xl p-6 w-[320px] max-w-full text-center animate-fade-in translate-y-0 relative ${dark ? "bg-slate-900 border border-slate-700" : "bg-white"}`}>
@@ -2884,7 +3975,7 @@ export default function UbtPosPage() {
                 />
             )}
             {/* ── HEADER ──────────────────────────────────────────────────── */}
-            <header className={`h-[56px] border-b flex items-center gap-3 px-4 shrink-0 shadow-sm z-30 ${th.header(dark)}`}>
+            <header className={`relative h-[56px] border-b flex items-center gap-3 px-4 shrink-0 shadow-sm z-30 ${th.header(dark)}`}>
                 {/* Brand */}
                 <div className="flex items-center shrink-0 mr-4 border-r border-slate-300/20 pr-5">
                     <span className="font-black text-[24px] tracking-tight">
@@ -2892,33 +3983,67 @@ export default function UbtPosPage() {
                     </span>
                 </div>
 
-                {/* CENTER: Beautiful Digital Clock + Shift Status */}
+                {/* CENTER: Beautiful Digital Clock + Online Status */}
                 <div className="flex-1 flex items-center justify-center gap-3 pointer-events-none">
                     <ClockWidget dark={dark} />
-                    {shiftChecked && (
-                        <div className={`pointer-events-auto flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border cursor-pointer transition-all
-                            ${currentShift
-                                ? "bg-emerald-500/15 text-emerald-500 border-emerald-500/30 hover:bg-emerald-500/25"
-                                : "bg-red-500/15 text-red-400 border-red-500/30 hover:bg-red-500/25"
-                            }`}
-                            onClick={() => currentShift ? setShowCloseShift(true) : setShowOpenShift(true)}
-                            title={currentShift ? "Smena ochiq — Z-Otchyot chiqarish" : "Smena yopiq — Smenani ochish"}
-                        >
-                            <span className={`w-1.5 h-1.5 rounded-full ${currentShift ? "bg-emerald-400 animate-pulse" : "bg-red-400"}`} />
-                            {currentShift ? "Smena ochiq" : "Smena yopiq"}
-                        </div>
-                    )}
+
+                    {/* Online / Offline Sync Badge */}
+                    <div
+                        onClick={() => {
+                            if (pendingOfflineCount > 0 && !isSyncingOffline) {
+                                syncPendingOfflineOrders();
+                            }
+                        }}
+                        className={`pointer-events-auto flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border cursor-pointer transition-all ${
+                            isOnline
+                                ? (pendingOfflineCount > 0
+                                    ? "bg-amber-500/15 text-amber-500 border-amber-500/30 hover:bg-amber-500/25"
+                                    : "bg-emerald-500/15 text-emerald-500 border-emerald-500/30 hover:bg-emerald-500/25")
+                                : "bg-red-500/15 text-red-400 border-red-500/30 animate-pulse hover:bg-red-500/25"
+                        }`}
+                        title={isOnline ? (pendingOfflineCount > 0 ? `${pendingOfflineCount} ta offline chek sinxronlanmagan. Bosib yuklang.` : "Bulutga ulangan") : "Offline rejim — barcha savdolar lokal saqlanmoqda"}
+                    >
+                        <span className={`w-2 h-2 rounded-full ${isOnline ? (pendingOfflineCount > 0 ? "bg-amber-400 animate-ping" : "bg-emerald-400") : "bg-red-500"}`} />
+                        <span>
+                            {isOnline
+                                ? (pendingOfflineCount > 0 ? `Sinxronlash (${pendingOfflineCount})` : "Online")
+                                : `OFFLINE (${pendingOfflineCount})`}
+                        </span>
+                        {isSyncingOffline && <RefreshCw size={10} className="animate-spin ml-1" />}
+                    </div>
                 </div>
 
-
+                {/* RIGHT: Wi-Fi Hub & Printer buttons */}
+                <div className="flex items-center gap-2 shrink-0">
+                    {/* Wi-Fi Hub Button */}
+                    <button
+                        onClick={() => setShowWifiModal(true)}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-all ${
+                            currentAppMode === "hybrid"
+                                ? "bg-sky-500/15 text-sky-400 border-sky-500/30 hover:bg-sky-500/25"
+                                : "bg-slate-500/10 text-slate-400 border-slate-500/20 hover:bg-slate-500/20"
+                        }`}
+                        title="Wi-Fi Hub & Rejim sozlamalari"
+                    >
+                        <Wifi size={13} />
+                        <span className="hidden sm:inline">
+                            {currentAppMode === "hybrid" ? "Gibrid" : "Online"}
+                        </span>
+                        {primaryWifiIp && currentAppMode === "hybrid" && (
+                            <span className="text-[9px] opacity-60 hidden lg:inline">
+                                {typeof primaryWifiIp === "string" ? primaryWifiIp : ((primaryWifiIp as any)?.address || "")}
+                            </span>
+                        )}
+                    </button>
+                </div>
 
             </header>
 
             {/* ── BODY ────────────────────────────────────────────────────── */}
-            <div className="flex flex-col sm:flex-row flex-1 overflow-hidden relative pb-[64px] sm:pb-0">
+            <div className="relative flex flex-col sm:flex-row flex-1 overflow-hidden pb-[64px] sm:pb-0 z-[1]">
 
                 {/* ── LEFT SIDEBAR / BOTTOM NAV — Premium Modern UI ── */}
-                <aside className={`fixed bottom-0 left-0 right-0 md:relative md:w-[84px] w-full h-[64px] md:h-full flex flex-row md:flex-col justify-around md:justify-start items-center py-1 md:py-6 z-[100] md:z-20 transition-all duration-300 ${dark ? "bg-slate-950/80 md:bg-slate-950 border-t md:border-t-0 md:border-r border-white/10 backdrop-blur-2xl" : "bg-white/80 md:bg-white border-t md:border-t-0 md:border-r border-slate-200 backdrop-blur-2xl shadow-[0_-10px_30px_rgba(0,0,0,0.03)] md:shadow-none"}`}>
+                <aside className={`fixed bottom-0 left-0 right-0 md:relative md:w-[86px] w-full h-[66px] md:h-full flex flex-row md:flex-col justify-around md:justify-start items-center py-2 md:py-4 z-[100] md:z-40 transition-all duration-300 gap-1 md:gap-3 ${dark ? "bg-slate-950 border-t md:border-t-0 md:border-r border-slate-700" : "bg-white border-t md:border-t-0 md:border-r border-slate-200"}`}>
                     {([
                         { id: "tables" as const,   icon: UtensilsCrossed, label: t("tablesLabel", lang),   count: activeCnt, badge: "bg-orange-500" },
                         { id: "takeaway" as const, icon: Package,          label: t("takeawayLabel", lang), count: twOrders.filter(o => o.status === "pending").length, badge: "bg-pink-500" },
@@ -2949,10 +4074,31 @@ export default function UbtPosPage() {
                         return (
                             <button key={item.id} onClick={() => { setTab(item.id); setSelTable(null); setSelOrder(null); }}
                                 title={item.label}
-                                className={`relative flex flex-col items-center justify-center gap-1 md:gap-1.5 py-1 md:py-3 px-2 rounded-2xl w-[60px] md:w-[64px] h-[54px] md:h-[64px] transition-all duration-300 group
-                                    ${active ? (dark ? "bg-sky-500/15 text-sky-400 shadow-[inset_0_0_12px_rgba(14,165,233,0.1)]" : "bg-sky-50 text-sky-600 shadow-[inset_0_0_12px_rgba(14,165,233,0.05)]") : (dark ? "text-slate-400 hover:bg-white/5 hover:text-slate-200" : "text-slate-500 hover:bg-slate-100 hover:text-slate-800")}`}>
-                                <item.icon size={22} strokeWidth={active ? 2.5 : 2} className={`transition-transform duration-300 ${active ? "scale-110" : "group-hover:scale-110"}`} />
-                                <span className={`text-[9px] md:text-[10px] uppercase font-bold leading-tight text-center tracking-widest transition-opacity ${active ? "opacity-100" : "opacity-70"}`}>{item.label}</span>
+                                className={`relative flex flex-col items-center justify-center p-2 rounded-[22px] w-[70px] md:w-[74px] h-[64px] md:h-[72px] transition-all duration-200 active:scale-95 group
+                                    ${active 
+                                        ? (dark ? "bg-sky-500/20 text-sky-400" : "bg-[#eaf5ff] text-[#0088cc]") 
+                                        : (dark ? "text-slate-300 hover:text-white hover:bg-slate-800/60" : "text-slate-500 hover:text-slate-700 hover:bg-slate-50")
+                                    }`}>
+                                <item.icon size={21} strokeWidth={active ? 2.5 : 2} className={`transition-transform duration-200 ${active ? "scale-105" : "group-hover:scale-105"}`} />
+                                
+                                {item.id === "tables" && (
+                                    <div className="flex flex-col items-center leading-none mt-1">
+                                        <span className={`text-[10px] tracking-wider uppercase ${active ? "font-black" : "font-bold"}`}>{lang === "ru" ? "НА" : "NA"}</span>
+                                        <span className={`text-[10px] tracking-wider uppercase mt-0.5 ${active ? "font-black" : "font-bold"}`}>{lang === "ru" ? "СТОЛ" : "STOL"}</span>
+                                    </div>
+                                )}
+                                {item.id === "takeaway" && (
+                                    <div className="flex flex-col items-center leading-none mt-1">
+                                        <span className={`text-[10px] tracking-wider uppercase ${active ? "font-black" : "font-bold"}`}>{lang === "ru" ? "С" : "S"}</span>
+                                        <span className={`text-[10px] tracking-wider uppercase mt-0.5 ${active ? "font-black" : "font-bold"}`}>{lang === "ru" ? "СОБОЙ" : "SOBOY"}</span>
+                                    </div>
+                                )}
+                                {item.id === "delivery" && (
+                                    <div className="flex flex-col items-center leading-none mt-1">
+                                        <span className={`text-[10px] tracking-wider uppercase ${active ? "font-black" : "font-bold"}`}>{lang === "ru" ? "ДОСТАВКА" : "DOSTAVKA"}</span>
+                                    </div>
+                                )}
+
                                 {item.count > 0 && (
                                     <span className={`absolute -top-1 -right-1 w-[18px] h-[18px] rounded-full text-[9px] font-black flex items-center justify-center text-white shadow-sm ${dark ? "ring-2 ring-slate-900" : "ring-2 ring-white"} ${item.badge}`}>
                                         {item.count}
@@ -2982,50 +4128,173 @@ export default function UbtPosPage() {
                                 />
                             )}
 
-                            {/* Dropdown opens UPWARD */}
-                            <div className={`absolute bottom-full left-full ml-2 mb-0 w-72 transition-all origin-bottom-left transform z-[130] ${showProfileMenu ? "opacity-100 pointer-events-auto scale-100" : "opacity-0 pointer-events-none scale-95"}`}>
+                            {/* Dropdown opens UPWARD — fixed so overflow:hidden parents don't clip it */}
+                            <div className={`fixed bottom-20 left-[88px] w-72 transition-all origin-bottom-left transform z-[999] ${showProfileMenu ? "opacity-100 pointer-events-auto scale-100" : "opacity-0 pointer-events-none scale-95"}`}>
                                 <div className={`rounded-xl shadow-2xl border overflow-hidden ${dark ? "bg-gray-800 border-gray-700 shadow-black/50" : "bg-white border-gray-200 shadow-gray-200/50"}`}>
                                     <div className="p-3">
-                                        {/* Attendance Widget */}
-                                        <div className="mb-3">
-                                            <AttendanceWidget
-                                                token={store.kassirSession?.token || null}
-                                                staffId={store.kassirSession?.id}
-                                                staffName={waiterName}
-                                                lang={lang}
-                                                dark={dark}
-                                            />
+                                        {/* User Header */}
+                                        <div className="flex items-center gap-2.5 pb-2.5 mb-2.5 border-b border-slate-200 dark:border-slate-700">
+                                            <div className={`w-9 h-9 rounded-full flex items-center justify-center font-black text-sm shrink-0 ${dark ? "bg-sky-600 text-white" : "bg-sky-100 text-sky-700"}`}>
+                                                {waiterName.charAt(0).toUpperCase()}
+                                            </div>
+                                            <div className="flex-1 min-w-0">
+                                                <p className="text-sm font-black truncate leading-tight">{waiterName}</p>
+                                                <p className={`text-[10px] font-bold uppercase tracking-wider ${dark ? "text-slate-400" : "text-slate-500"}`}>
+                                                    {(store.kassirSession as any)?.role || "Foydalanuvchi"}
+                                                </p>
+                                            </div>
                                         </div>
-                                        {/* Menu Items */}
-                                        <div className={`pt-3 border-t ${dark ? "border-gray-700" : "border-gray-200"}`}>
-                                            {(((store.kassirSession as any)?.role === "Kassir" || store.kassirSession?.permissions?.includes("Kassir")) || store.kassirSession?.id === "admin") && (
-                                                <button onClick={handleOpenOtchot} className={`w-full text-left px-3 py-2.5 text-sm font-bold rounded-lg transition-colors flex items-center gap-2 ${dark ? "text-gray-200 hover:bg-gray-700" : "text-gray-700 hover:bg-gray-100"}`}>
-                                                    <span>📊</span> KUNLIK OTCHOT
+
+                                        {/* Interfeys Uslubi: Klassik / Oddiy rejim */}
+                                        <div className={`mb-3 p-2 rounded-xl border ${dark ? "bg-slate-700/40 border-slate-600" : "bg-slate-50 border-slate-200"}`}>
+                                            <div className="flex items-center justify-between mb-1.5">
+                                                <span className={`text-[10px] font-black uppercase tracking-wider ${dark ? "text-slate-400" : "text-slate-500"}`}>
+                                                    {lang === "ru" ? "Стиль интерфейса" : "Interfeys uslubi"}
+                                                </span>
+                                                <span className={`text-[9px] font-black px-1.5 py-0.5 rounded uppercase tracking-wider ${uiMode === "rkeeper" ? "bg-blue-600 text-white" : "bg-slate-200 text-slate-700"}`}>
+                                                    {uiMode === "rkeeper" ? (lang === "ru" ? "ОБЫЧНЫЙ РЕЖИМ" : "ODDIY REJIM") : (lang === "ru" ? "КЛАССИЧЕСКИЙ РЕЖИМ" : "KLASSIK REJIM")}
+                                                </span>
+                                            </div>
+                                            <div className="grid grid-cols-2 gap-1.5">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setUiMode("classic")}
+                                                    className={`py-1.5 px-1.5 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 whitespace-nowrap ${
+                                                        uiMode === "classic"
+                                                            ? (dark ? "bg-slate-800 text-white shadow-sm border border-slate-600" : "bg-white text-slate-800 shadow-sm border border-slate-200")
+                                                            : (dark ? "text-slate-400 hover:text-white" : "text-slate-500 hover:text-slate-800")
+                                                    }`}
+                                                >
+                                                    <span>📱</span> {lang === "ru" ? "Классический" : "Klassik rejim"}
                                                 </button>
-                                            )}
-                                            {/* Smena tugmalari */}
-                                            {(((store.kassirSession as any)?.role === "Kassir" || store.kassirSession?.permissions?.includes("Kassir")) || store.kassirSession?.id === "admin") && (
-                                                currentShift ? (
-                                                    <button onClick={() => { setShowProfileMenu(false); setShowCloseShift(true); }} className={`w-full text-left px-3 py-2.5 text-sm font-bold rounded-lg transition-colors flex items-center gap-2 text-red-500 hover:bg-red-50`}>
-                                                        <span>🔒</span> SMENANI YOPISH (Z-OTCHYOT)
-                                                    </button>
-                                                ) : (
-                                                    <button onClick={() => { setShowProfileMenu(false); setShowOpenShift(true); }} className={`w-full text-left px-3 py-2.5 text-sm font-bold rounded-lg transition-colors flex items-center gap-2 text-emerald-600 hover:bg-emerald-50`}>
-                                                        <span>🟢</span> SMENANI OCHISH
-                                                    </button>
-                                                )
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setUiMode("rkeeper")}
+                                                    className={`py-1.5 px-1.5 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 whitespace-nowrap ${
+                                                        uiMode === "rkeeper"
+                                                            ? "bg-blue-600 text-white shadow-sm shadow-blue-500/20"
+                                                            : (dark ? "text-slate-400 hover:text-white" : "text-slate-500 hover:text-slate-800")
+                                                    }`}
+                                                >
+                                                    <span>🍽️</span> {lang === "ru" ? "Обычный" : "Oddiy rejim"}
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        {/* Tungi / Kunduzgi rejim (Dark Mode) */}
+                                        <div className={`mb-3 p-2 rounded-xl border flex items-center justify-between ${dark ? "bg-slate-700/40 border-slate-600" : "bg-slate-50 border-slate-200"}`}>
+                                            <div className="flex items-center gap-2">
+                                                <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${dark ? "bg-amber-400/20 text-amber-400" : "bg-indigo-100 text-indigo-600"}`}>
+                                                    {dark ? <Moon size={15} /> : <Sun size={15} />}
+                                                </div>
+                                                <div>
+                                                    <p className={`text-xs font-black leading-none ${dark ? "text-slate-100" : "text-slate-800"}`}>
+                                                        {dark ? (lang === "ru" ? "Ночной режим" : "Tungi rejim") : (lang === "ru" ? "Дневной режим" : "Kunduzgi rejim")}
+                                                    </p>
+                                                    <p className={`text-[10px] font-semibold mt-0.5 ${dark ? "text-slate-400" : "text-slate-500"}`}>
+                                                        {dark ? (lang === "ru" ? "Тёмная тема активна" : "To'q mavzu faol") : (lang === "ru" ? "Светлая тема активна" : "Yorug' mavzu faol")}
+                                                    </p>
+                                                </div>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={toggleDark}
+                                                className={`px-3 py-1.5 rounded-lg text-xs font-black transition active:scale-95 ${dark ? "bg-amber-400 text-slate-900 shadow-md shadow-amber-400/20" : "bg-slate-900 text-white shadow-md shadow-slate-900/20"}`}
+                                            >
+                                                {dark ? (lang === "ru" ? "☀️ Светлый" : "☀️ Yorug'") : (lang === "ru" ? "🌙 Тёмный" : "🌙 To'q")}
+                                            </button>
+                                        </div>
+
+                                        {/* Menu Items */}
+                                        <div className={`pt-2 border-t ${dark ? "border-gray-700" : "border-gray-200"} flex flex-col gap-0.5`}>
+                                            {/* Kunlik Hisobot */}
+                                            <button 
+                                                onClick={() => { setShowProfileMenu(false); handleOpenOtchot(); }} 
+                                                className={`w-full text-left px-3 py-2 text-sm font-bold rounded-lg transition-colors flex items-center gap-2.5 ${dark ? "text-gray-200 hover:bg-gray-700" : "text-gray-700 hover:bg-gray-100"}`}
+                                            >
+                                                <span className="text-base">📊</span> 
+                                                <span>{lang === "ru" ? "ДНЕВНОЙ ОТЧЕТ" : "KUNLIK OTCHOT (HISOBOT)"}</span>
+                                            </button>
+
+                                            {/* Cheklar va Qaytaruv */}
+                                            <button 
+                                                onClick={() => { setShowProfileMenu(false); setShowRefundModal(true); }} 
+                                                className={`w-full text-left px-3 py-2 text-sm font-bold rounded-lg transition-colors flex items-center gap-2.5 ${dark ? "text-gray-200 hover:bg-gray-700" : "text-gray-700 hover:bg-gray-100"}`}
+                                            >
+                                                <span className="text-base">🔙</span> 
+                                                <span>{lang === "ru" ? "ЧЕКИ И ВОЗВРАТ" : "CHEKLAR & QAYTARUV (VOZVRAT)"}</span>
+                                            </button>
+
+                                            {/* Smena ochish / yopish */}
+                                            {currentShift ? (
+                                                <button 
+                                                    onClick={() => { 
+                                                        setShowProfileMenu(false); 
+                                                        if (!hasCloseShiftPerm) {
+                                                            alert("Sizda smenani yopish huquqi yo'q!\nIltimos, menejer yoki adminga murojaat qiling.");
+                                                            return;
+                                                        }
+                                                        setShowCloseShift(true); 
+                                                    }} 
+                                                    className={`w-full text-left px-3 py-2 text-sm font-bold rounded-lg transition-colors flex items-center gap-2.5 ${hasCloseShiftPerm ? "text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40" : "text-slate-400 cursor-not-allowed opacity-50"}`}
+                                                >
+                                                    <span className="text-base">🔒</span> 
+                                                    <span>{lang === "ru" ? "ЗАКРЫТЬ СМЕНУ (Z-ОТЧЕТ)" : "SMENANI YOPISH (Z-OTCHYOT)"}</span>
+                                                    {!hasCloseShiftPerm && <span className="text-[10px] ml-auto text-slate-400">Ruxsat yo'q</span>}
+                                                </button>
+                                            ) : (
+                                                <button 
+                                                    onClick={() => { setShowProfileMenu(false); setShowOpenShift(true); }} 
+                                                    className={`w-full text-left px-3 py-2 text-sm font-bold rounded-lg transition-colors flex items-center gap-2.5 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40`}
+                                                >
+                                                    <span className="text-base">🟢</span> 
+                                                    <span>{lang === "ru" ? "ОТКРЫТЬ СМЕНУ" : "SMENANI OCHISH"}</span>
+                                                </button>
                                             )}
 
-                                            {(((store.kassirSession as any)?.role === "Ofitsiant" || store.kassirSession?.permissions?.includes("Ofitsiant")) || store.kassirSession?.id === "admin") && (
-                                                <button onClick={handleOpenZakaz} className={`w-full text-left px-3 py-2.5 text-sm font-bold rounded-lg transition-colors flex items-center gap-2 ${dark ? "text-gray-200 hover:bg-gray-700" : "text-gray-700 hover:bg-gray-100"}`}>
-                                                    <span>🍽️</span> MENING ZAKAZLARIM
-                                                </button>
-                                            )}
-                                            <button onClick={() => router.push("/eviko-pos/printers")} className={`w-full text-left px-3 py-2.5 text-sm font-bold rounded-lg transition-colors flex items-center gap-2 ${dark ? "text-gray-200 hover:bg-gray-700" : "text-gray-700 hover:bg-gray-100"}`}>
-                                                <span>🖨️</span> PRINTER SOZLAMALARI
+                                            {/* Mening zakazlarim (Buyurtmalar) */}
+                                            <button 
+                                                onClick={() => { setShowProfileMenu(false); handleOpenZakaz(); }} 
+                                                className={`w-full text-left px-3 py-2 text-sm font-bold rounded-lg transition-colors flex items-center gap-2.5 ${dark ? "text-gray-200 hover:bg-gray-700" : "text-gray-700 hover:bg-gray-100"}`}
+                                            >
+                                                <span className="text-base">🍽️</span> 
+                                                <span>{lang === "ru" ? "МОИ ЗАКАЗЫ" : "MENING BUYURTMALARIM (ZAKAZLAR)"}</span>
                                             </button>
-                                            <button onClick={() => router.push("/eviko-pos/support")} className={`w-full text-left px-3 py-2.5 text-sm font-bold rounded-lg transition-colors flex items-center gap-2 ${dark ? "text-gray-200 hover:bg-gray-700" : "text-gray-700 hover:bg-gray-100"}`}>
-                                                <span>🎧</span> TEX YORDAM
+
+                                            {/* KDS Oshxona */}
+                                            <button 
+                                                onClick={() => { setShowProfileMenu(false); router.push("/kds"); }} 
+                                                className={`w-full text-left px-3 py-2 text-sm font-bold rounded-lg transition-colors flex items-center gap-2.5 ${dark ? "text-gray-200 hover:bg-gray-700" : "text-gray-700 hover:bg-gray-100"}`}
+                                            >
+                                                <span className="text-base">🍳</span> 
+                                                <span>{lang === "ru" ? "KDS КУХНЯ" : "KDS OSHXONA EKRANI"}</span>
+                                            </button>
+
+                                            {/* TV Zal Ekrani */}
+                                            <button 
+                                                onClick={() => { setShowProfileMenu(false); router.push("/tv"); }} 
+                                                className={`w-full text-left px-3 py-2 text-sm font-bold rounded-lg transition-colors flex items-center gap-2.5 ${dark ? "text-gray-200 hover:bg-gray-700" : "text-gray-700 hover:bg-gray-100"}`}
+                                            >
+                                                <span className="text-base">📺</span> 
+                                                <span>{lang === "ru" ? "ТВ ЭКРАН" : "TV ZAL EKRANI"}</span>
+                                            </button>
+
+                                            {/* Printer Sozlamalari */}
+                                            <button 
+                                                onClick={() => { setShowProfileMenu(false); router.push("/eviko-pos/printers"); }} 
+                                                className={`w-full text-left px-3 py-2 text-sm font-bold rounded-lg transition-colors flex items-center gap-2.5 ${dark ? "text-gray-200 hover:bg-gray-700" : "text-gray-700 hover:bg-gray-100"}`}
+                                            >
+                                                <span className="text-base">🖨️</span> 
+                                                <span>{lang === "ru" ? "НАСТРОЙКИ ПРИНТЕРА" : "PRINTER SOZLAMALARI"}</span>
+                                            </button>
+
+                                            {/* Tex Yordam */}
+                                            <button 
+                                                onClick={() => { setShowProfileMenu(false); router.push("/eviko-pos/support"); }} 
+                                                className={`w-full text-left px-3 py-2 text-sm font-bold rounded-lg transition-colors flex items-center gap-2.5 ${dark ? "text-gray-200 hover:bg-gray-700" : "text-gray-700 hover:bg-gray-100"}`}
+                                            >
+                                                <span className="text-base">🎧</span> 
+                                                <span>{lang === "ru" ? "ТЕХПОДДЕРЖКА" : "TEX YORDAM"}</span>
                                             </button>
                                         </div>
                                     </div>
@@ -3049,7 +4318,7 @@ export default function UbtPosPage() {
                             )}
 
                             {/* Dropdown opens UPWARD/RIGHTWARD */}
-                            <div className={`absolute bottom-full left-full ml-2 mb-0 w-64 transition-all origin-bottom-left transform z-[130] ${showPosBgMenu ? "opacity-100 pointer-events-auto scale-100" : "opacity-0 pointer-events-none scale-95"}`}>
+                            <div className={`fixed bottom-12 left-[88px] w-64 transition-all origin-bottom-left transform z-[999] ${showPosBgMenu ? "opacity-100 pointer-events-auto scale-100" : "opacity-0 pointer-events-none scale-95"}`}>
                                 <div className={`rounded-xl shadow-2xl border p-3 ${dark ? "bg-gray-800 border-gray-700 shadow-black/50" : "bg-white border-gray-200 shadow-gray-200/50"}`}>
                                     <h4 className={`text-xs font-bold mb-3 ${dark ? "text-slate-300" : "text-slate-700"}`}>Orqa fonni tanlash</h4>
                                     <div className="grid grid-cols-4 gap-2">
@@ -3103,9 +4372,54 @@ export default function UbtPosPage() {
 
                 {/* TABLE TAB — full-width grid, menu opens as overlay modal */}
                 {tab === "tables" && (
-                    <div className="relative flex-1 overflow-hidden">
+                    <div className="relative flex-1 overflow-hidden flex flex-col">
+                        {/* R-KEEPER TOP ZONE TABS & COLOR LEGEND */}
+                        {uiMode === "rkeeper" && tables.length > 0 && (
+                            <div className={`px-5 py-2.5 border-b flex items-center justify-between gap-4 shrink-0 shadow-sm sticky top-0 z-20 ${dark ? "bg-slate-950 border-slate-800" : "bg-white border-slate-200"}`}>
+                                {/* Zone Tabs */}
+                                <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0 custom-scrollbar">
+                                    <button
+                                        type="button"
+                                        onClick={() => setZone("all")}
+                                        className={`px-4 py-2 rounded-xl font-black text-xs uppercase tracking-wider transition whitespace-nowrap ${
+                                            zone === "all"
+                                                ? "bg-blue-600 text-white shadow-md shadow-blue-500/20"
+                                                : (dark ? "bg-slate-800 text-slate-300 hover:bg-slate-700" : "bg-slate-100 hover:bg-slate-200 text-slate-700")
+                                        }`}
+                                    >
+                                        Barchasi ({tables.length})
+                                    </button>
+                                    {zones.map(zName => {
+                                        const zTablesCount = tables.filter(t => t.zone === zName).length;
+                                        return (
+                                            <button
+                                                type="button"
+                                                key={zName}
+                                                onClick={() => setZone(zName)}
+                                                className={`px-4 py-2 rounded-xl font-bold text-xs uppercase tracking-wider transition whitespace-nowrap ${
+                                                    zone === zName
+                                                        ? "bg-blue-600 text-white shadow-md shadow-blue-500/20"
+                                                        : (dark ? "bg-slate-800 text-slate-300 hover:bg-slate-700" : "bg-slate-100 hover:bg-slate-200 text-slate-700")
+                                                }`}
+                                            >
+                                                {zName} ({zTablesCount})
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+
+                                {/* Color Legend (R-Keeper Standarti) */}
+                                <div className={`hidden lg:flex items-center gap-3.5 text-xs font-bold shrink-0 ${dark ? "text-slate-400" : "text-slate-500"}`}>
+                                    <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-sm"></span> Bo&apos;sh</span>
+                                    <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-blue-600 shadow-sm"></span> Band</span>
+                                    <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-amber-500 shadow-sm"></span> Pre-chek</span>
+                                    <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-fuchsia-600 shadow-sm"></span> Bron</span>
+                                </div>
+                            </div>
+                        )}
+
                         {/* Tables grid — full width */}
-                        <main className="h-full overflow-y-auto p-5">
+                        <main className={`flex-1 overflow-y-auto p-5 ${dark ? (posBg ? "bg-slate-950/75 backdrop-blur-sm" : "") : ""}`}>
                             {tables.length === 0 ? (
                                 <div className="h-full flex flex-col items-center justify-center gap-3 text-gray-400">
                                     <UtensilsCrossed size={48} className="text-gray-300" />
@@ -3118,11 +4432,11 @@ export default function UbtPosPage() {
 
                                     {Object.entries(visibleByZone).map(([zoneName, zoneTables]) => (
                                     <div key={zoneName} className="mb-8">
-                                        <h2 className={`text-sm font-black uppercase tracking-widest mb-4 flex items-center gap-2 ${th.sub(dark)}`}>
-                                            <span className={th.sub(dark)}>#</span> {zoneName}
+                                        <h2 className={`text-sm font-black uppercase tracking-widest mb-4 flex items-center gap-2 ${dark ? "text-slate-200" : "text-slate-500"}`}>
+                                            <span className={dark ? "text-slate-300" : "text-slate-400"}>#</span> {zoneName}
                                             <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${th.tabInact(dark)}`}>{zoneTables.length} stol</span>
                                         </h2>
-                                        <div className="grid gap-4" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(130px, 1fr))" }}>
+                                        <div className="grid gap-3.5" style={{ gridTemplateColumns: uiMode === "rkeeper" ? "repeat(auto-fill, minmax(145px, 1fr))" : "repeat(auto-fill, minmax(130px, 1fr))" }}>
                                             {zoneTables.map(t => {
                                                 const uRes = reservations.find(r => r.tableId === t.id && r.status === "confirmed");
                                                 return (
@@ -3167,24 +4481,42 @@ export default function UbtPosPage() {
                         {selTable && (
                             <div className={`absolute inset-0 z-50 flex flex-col ${th.panel(dark)}`}>
                                 {/* Header */}
-                                <div className="flex items-center justify-between px-4 md:px-6 py-3 md:py-4 shrink-0 border-b border-white/10 shadow-md z-10" style={{ background: "linear-gradient(135deg, #0284c7 0%, #2563eb 100%)" }}>
+                                <div className="flex items-center justify-between px-4 md:px-6 py-3 md:py-3.5 shrink-0 border-b border-white/10 shadow-md z-10" style={{ background: uiMode === "rkeeper" ? "linear-gradient(135deg, #1e3a8a 0%, #1d4ed8 60%, #2563eb 100%)" : "linear-gradient(135deg, #0284c7 0%, #2563eb 100%)" }}>
                                     <div className="flex items-center gap-3 md:gap-4">
                                         <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center border border-white/20 backdrop-blur-sm shadow-inner">
                                             <UtensilsCrossed size={20} className="text-white" />
                                         </div>
                                         <div>
-                                            <p className="font-black text-lg md:text-xl text-white leading-none tracking-tight">{selTable.name}</p>
-                                            <p className="text-[10px] md:text-[11px] text-sky-100 mt-1 font-bold uppercase tracking-widest leading-none opacity-90">{selTable.zone}</p>
+                                            <div className="flex items-center gap-2">
+                                                <p className="font-black text-lg md:text-xl text-white leading-none tracking-tight">{selTable.name}-STOL</p>
+                                                {uiMode === "rkeeper" && (
+                                                    <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-black/30 border border-white/20 text-white">
+                                                        Oddiy rejim
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <p className="text-[10px] md:text-[11px] text-sky-100 mt-1 font-bold uppercase tracking-widest leading-none opacity-90">{selTable.zone} · {selTable.waiter || store.kassirSession?.name || "Ofitsiant"}</p>
                                         </div>
                                         {selTable.amount > 0 && (
                                             <div className="ml-2 md:ml-6 flex items-center">
-                                                <span className="px-3 py-1.5 rounded-xl bg-white text-sky-700 text-xs md:text-sm font-black shadow-lg shadow-black/10 tracking-tight">
+                                                <span className="px-3 py-1.5 rounded-xl bg-white text-blue-700 text-xs md:text-sm font-black shadow-lg shadow-black/10 tracking-tight">
                                                     {fmt(selTable.amount)} <span className="text-[9px] md:text-[10px] uppercase font-bold opacity-70">UZS</span>
                                                 </span>
                                             </div>
                                         )}
                                     </div>
-                                    <button onClick={() => setSelTable(null)} className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/25 flex items-center justify-center transition-all border border-transparent hover:border-white/40 shadow-sm active:scale-95">
+                                    <button onClick={() => {
+                                        if (selTable.status === "free") {
+                                            setTableOrders(prev => {
+                                                const next = { ...prev };
+                                                delete next[selTable.id];
+                                                return next;
+                                            });
+                                        } else {
+                                            fetchTableOrdersFromDB(selTable.id);
+                                        }
+                                        setSelTable(null);
+                                    }} className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/25 flex items-center justify-center transition-all border border-transparent hover:border-white/40 shadow-sm active:scale-95">
                                         <X size={22} className="text-white" />
                                     </button>
                                 </div>
@@ -3200,13 +4532,9 @@ export default function UbtPosPage() {
                                         <MenuPanel
 
                                             onConfirm={async (cart) => {
-                                                const token = store.kassirSession?.token || store.deviceSession?.token;
-                                                const hdrs: Record<string, string> = { "Content-Type": "application/json" };
-                                                if (token) hdrs["Authorization"] = `Bearer ${token}`;
-                                                
                                                 const modCart = isSaboyMode ? cart.map(c => ({...c, isSaboy: true, shotId: activeShot})) : cart.map(c => ({...c, shotId: activeShot}));
 
-                                                // 1. LOCAL STATE ni DARHOL yangilaymiz — foydalanuvchi kutmaslik uchun
+                                                // Faqat LOCAL STATE ni yangilaymiz — buyurtma faqat "TASDIQLASH" bosilgandagina bazaga saqlanadi
                                                 setTableOrders(prev => {
                                                     const existing = prev[selTable.id] || [];
                                                     const merged = [...existing];
@@ -3217,44 +4545,68 @@ export default function UbtPosPage() {
                                                     });
                                                     return { ...prev, [selTable.id]: merged };
                                                 });
-
-                                                // 2. DB ga saqlaymiz (AWAIT qilinmaydi, background da ketadi)
-                                                fetch("/api/eviko/orders-db", {
-                                                    method: "POST", headers: hdrs,
-                                                    body: JSON.stringify({
-                                                        tableId: selTable.id,
-                                                        items: modCart,
-                                                        waiterName: store.kassirSession?.name,
-                                                        replace: false,
-                                                        skipAutoPrint: true,
-                                                    }),
-                                                }).catch(() => { /* error handling */ });
-
-                                                // Stol statusini darhol yangilash (fon rejimida)
-                                                store.fetchSmartTables();
                                             }}
 
                                             onPay={async (cart, method, customerId, payments) => {
                                                 const token = store.kassirSession?.token || store.deviceSession?.token;
                                                 const hdrs: Record<string, string> = { "Content-Type": "application/json" };
                                                 if (token) hdrs["Authorization"] = `Bearer ${token}`;
-                                                await fetch("/api/eviko/pay", {
-                                                    method: "POST", headers: hdrs,
-                                                    body: JSON.stringify({
-                                                        tableId: selTable.id,
-                                                        items: cart.filter((c: any) => c?.item).map((c: any) => ({ menuItemId: c.item.id, name: c.item.name, qty: c.qty, price: c.item.price })),
-                                                        paymentMethod: method,
-                                                        payments,
-                                                        customerId,
-                                                        total: Math.round(cart.reduce((s, c) => s + c.item.price * c.qty, 0)),
-                                                        waiterName: store.kassirSession?.name,
-                                                        serviceFee: (selTable.serviceFee ?? 0) / 100,
-                                                    }),
-                                                });
-                                                // Delete DB cart orders
-                                                fetch(`/api/eviko/orders-db?tableId=${selTable.id}`, { method: "DELETE", headers: hdrs }).catch(() => {});
+                                                const subtotal = Math.round(cart.reduce((s, c) => s + c.item.price * c.qty, 0));
+                                                let paidOnline = false;
+                                                if (isOnline) {
+                                                    try {
+                                                        const payRes = await fetch("/api/eviko/pay", {
+                                                            method: "POST", headers: hdrs,
+                                                            body: JSON.stringify({
+                                                                tableId: selTable.id,
+                                                                items: cart.filter((c: any) => c?.item).map((c: any) => ({ menuItemId: c.item.id, name: c.item.name, qty: c.qty, price: c.item.price })),
+                                                                paymentMethod: method,
+                                                                payments,
+                                                                customerId,
+                                                                total: subtotal,
+                                                                waiterName: store.kassirSession?.name,
+                                                                serviceFee: (selTable.serviceFee ?? 0) / 100,
+                                                            }),
+                                                        });
+                                                        if (payRes.ok) {
+                                                            paidOnline = true;
+                                                            fetch(`/api/eviko/orders-db?tableId=${selTable.id}`, { method: "DELETE", headers: hdrs }).catch(() => {});
+                                                        }
+                                                    } catch (e) {
+                                                        console.warn("[MenuPanel onPay] Server xatosi, offline saqlanmoqda...", e);
+                                                    }
+                                                }
+
+                                                if (!paidOnline) {
+                                                    try {
+                                                        await addOfflineOrder({
+                                                            tableId: selTable.id,
+                                                            tableName: selTable.name,
+                                                            waiterName: store.kassirSession?.name || "Kassir",
+                                                            items: cart.filter((c: any) => c?.item).map((c: any) => ({
+                                                                id: c.item.id,
+                                                                name: c.item.name,
+                                                                qty: c.qty,
+                                                                price: c.item.price,
+                                                                printerIp: (c.item as any).printerIp,
+                                                            })),
+                                                            paymentMethod: method,
+                                                            payments,
+                                                            total: subtotal,
+                                                            serviceFee: (selTable.serviceFee ?? 0) / 100,
+                                                            customerId: customerId || null,
+                                                        });
+                                                        setPendingOfflineCount(prev => prev + 1);
+                                                        setIsOnline(false);
+                                                    } catch (err) {
+                                                        console.error("[OFFLINE SAVE ERR]", err);
+                                                    }
+                                                }
                                                 const updated = { ...tableOrders }; delete updated[selTable.id];
                                                 setTableOrders(updated);
+                                                useStore.setState(s => ({
+                                                    smartTables: s.smartTables.map(t => t.id === selTable.id ? { ...t, status: "free", amount: 0 } : t)
+                                                }));
                                                 setSelTable(null);
                                                 store.fetchSmartTables();
                                             }}
@@ -3271,7 +4623,7 @@ export default function UbtPosPage() {
 
 
                                     {/* RIGHT: Receipt + action buttons */}
-                                    <div className={`w-full lg:w-[420px] h-auto lg:h-full shrink-0 flex flex-col lg:border-l z-20 transition-all duration-300 ${dark ? "bg-[#080f1c] border-white/[0.06]" : "bg-white border-slate-100"}`}>
+                                    <div className={`w-full lg:w-[420px] h-auto lg:h-full shrink-0 flex flex-col lg:border-l z-20 transition-all duration-300 ${dark ? "bg-slate-900 border-white/[0.06]" : "bg-white border-slate-100"}`}>
 
                                         {/* Table info header — premium minimal */}
                                         <div className={`px-4 py-3 border-b shrink-0 flex items-center justify-between ${dark ? "border-white/[0.06]" : "border-slate-100"}`}>
@@ -3297,20 +4649,20 @@ export default function UbtPosPage() {
                                             const tableOps = tableOrders[selTable.id] || [];
                                             const distinctShots = Array.from(new Set(tableOps.map((o: any) => o.shotId || 1))).sort((a: any, b: any) => a - b);
                                             return (
-                                                <div className={`px-3 py-2.5 flex items-center gap-2 overflow-x-auto border-b shrink-0 custom-scrollbar ${dark ? "border-white/5 bg-black/20" : "border-slate-200 bg-sky-100/30"}`}>
+                                                <div className={`px-3 py-2.5 flex items-center gap-2 overflow-x-auto border-b shrink-0 custom-scrollbar ${dark ? "border-white/5 bg-black/20" : "border-slate-200 bg-blue-50/40"}`}>
                                                     {distinctShots.map(shot => (
                                                         <button key={shot as number} onClick={() => setActiveShot(shot as number)}
-                                                            className={`px-3 px-3.5 py-1.5 rounded-full text-xs font-black transition-all whitespace-nowrap flex-shrink-0 ${activeShot === shot ? (dark ? "bg-sky-500 text-white shadow-md shadow-black/50" : "bg-sky-500 text-white shadow-md shadow-sky-500/20") : (dark ? "bg-slate-800 text-slate-400 hover:bg-slate-700" : "bg-white text-slate-500 hover:bg-slate-100 border border-slate-200")}`}>
+                                                            className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all whitespace-nowrap flex-shrink-0 ${activeShot === shot ? "bg-blue-600 text-white shadow-md shadow-blue-500/30 ring-2 ring-blue-400" : (dark ? "bg-slate-800 text-slate-300 hover:bg-slate-700" : "bg-white text-slate-700 hover:bg-slate-100 border border-slate-300")}`}>
                                                             {shot}-Chek
                                                         </button>
                                                     ))}
                                                     {(!distinctShots.includes(activeShot)) && (
-                                                        <button className={`px-3.5 py-1.5 rounded-full text-xs font-black transition-all whitespace-nowrap flex-shrink-0 ${dark ? "bg-sky-500 text-white shadow-md shadow-black/50" : "bg-sky-500 text-white shadow-md shadow-sky-500/20"}`}>
+                                                        <button className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all whitespace-nowrap flex-shrink-0 bg-blue-600 text-white shadow-md shadow-blue-500/30 ring-2 ring-blue-400`}>
                                                             {activeShot}-Chek
                                                         </button>
                                                     )}
                                                     <button onClick={() => setActiveShot(Math.max(...(distinctShots.length ? distinctShots as number[] : [1]), activeShot) + 1)}
-                                                        className={`px-2 py-1.5 rounded-full text-xs font-black transition-all flex items-center justify-center shrink-0 ${dark ? "bg-emerald-900/30 text-emerald-400 hover:bg-emerald-900/60" : "bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-100 tooltip-trigger"}`} title="Yangi chek qo'shish">
+                                                        className={`px-2.5 py-1.5 rounded-xl text-xs font-black transition-all flex items-center justify-center shrink-0 ${dark ? "bg-emerald-900/30 text-emerald-400 hover:bg-emerald-900/60" : "bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-200 shadow-sm"}`} title="Yangi chek qo'shish">
                                                         <Plus size={14} strokeWidth={3} />
                                                     </button>
                                                 </div>
@@ -3321,6 +4673,17 @@ export default function UbtPosPage() {
                                         <div className="flex-1 overflow-y-auto custom-scrollbar">
                                             {(() => {
                                                 const activeOrders = (tableOrders[selTable.id] || []).filter((c: any) => (c.shotId || 1) === activeShot);
+                                                const isTableLoading = tableOrdersLoading === selTable.id;
+
+                                                if (isTableLoading && activeOrders.length === 0) {
+                                                    return (
+                                                        <div className="flex flex-col items-center justify-center h-full gap-3 py-12">
+                                                            <div className="w-8 h-8 border-3 border-sky-500/30 border-t-sky-500 rounded-full animate-spin" />
+                                                            <p className={`text-xs font-bold tracking-wide uppercase ${dark ? "text-slate-400" : "text-slate-500"}`}>Buyurtmalar yuklanmoqda...</p>
+                                                        </div>
+                                                    );
+                                                }
+
                                                 if (activeOrders.length === 0) {
                                                     return (
                                                         <div className="flex flex-col items-center justify-center h-full gap-4 py-12 opacity-80">
@@ -3335,32 +4698,48 @@ export default function UbtPosPage() {
                                                     );
                                                 }
                                                 return (
-                                                    <div className="px-3 pt-3 pb-2 space-y-1">
-                                                        {activeOrders.map((c: any, i: number) => c?.item && (
-                                                            <div key={i} className={`flex items-center gap-2 px-3 py-2.5 rounded-2xl transition-colors group ${dark ? "hover:bg-white/[0.04]" : "hover:bg-slate-50"}`}>
-                                                                {/* Item name & meta */}
-                                                                <div className="flex-1 min-w-0">
-                                                                    <p className={`text-[13px] font-bold leading-tight truncate ${dark ? "text-slate-200" : "text-slate-800"}`}>
-                                                                        {c.isSaboy && <span className="mr-1 text-amber-500">📦</span>}
-                                                                        {c.item.name}
-                                                                    </p>
-                                                                    <p className={`text-[11px] font-medium mt-0.5 ${dark ? "text-slate-500" : "text-slate-400"}`}>
-                                                                        {c.qty} {c.item.unit || "ta"} × {fmt(c.item.price)}
-                                                                    </p>
+                                                    <div className="px-3 pt-3 pb-2 space-y-1.5">
+                                                        {activeOrders.map((c: any, i: number) => {
+                                                            const itemObj = c.item || { id: c.id, name: c.name, price: c.price, unit: c.unit };
+                                                            return (
+                                                                <div key={i} className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl border transition-colors group ${
+                                                                    uiMode === "rkeeper" 
+                                                                        ? (dark ? "bg-slate-800/60 border-slate-700/60 hover:bg-slate-800" : "bg-white border-slate-200 hover:bg-slate-50 shadow-sm")
+                                                                        : (dark ? "hover:bg-white/[0.04] border-transparent" : "hover:bg-slate-50 border-transparent")
+                                                                }`}>
+                                                                    {/* Item index */}
+                                                                    {uiMode === "rkeeper" && (
+                                                                        <span className={`w-4 text-center text-[11px] font-black shrink-0 ${dark ? "text-slate-500" : "text-slate-400"}`}>
+                                                                            {i + 1}.
+                                                                        </span>
+                                                                    )}
+                                                                    {/* Item name & meta */}
+                                                                    <div className="flex-1 min-w-0">
+                                                                        <p className={`text-[13px] font-black leading-tight truncate ${dark ? "text-slate-100" : "text-slate-800"}`}>
+                                                                            {c.isSaboy && <span className="mr-1 text-amber-500">📦 [SABOY]</span>}
+                                                                            {itemObj.name}
+                                                                        </p>
+                                                                        <p className={`text-[11px] font-bold mt-0.5 ${dark ? "text-slate-400" : "text-slate-500"}`}>
+                                                                            {c.qty} {itemObj.unit || "ta"} × {fmt(itemObj.price || 0)}
+                                                                        </p>
+                                                                    </div>
+                                                                    {/* Controls */}
+                                                                    <div className="flex items-center gap-1">
+                                                                        <button onClick={() => handleUpdateTableItem(c, isWeightUnit(itemObj?.unit) ? -0.1 : -1)} className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors font-bold ${dark ? "bg-slate-700 text-red-400 hover:bg-red-900/40" : "bg-red-50 text-red-500 hover:bg-red-100 border border-red-200"}`}>
+                                                                            <Minus size={12} strokeWidth={3} />
+                                                                        </button>
+                                                                        <span className={`w-6 text-center font-black text-xs ${dark ? "text-white" : "text-slate-800"}`}>
+                                                                            {c.qty}
+                                                                        </span>
+                                                                        <button onClick={() => handleUpdateTableItem(c, isWeightUnit(itemObj?.unit) ? 0.1 : 1)} className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors font-bold ${dark ? "bg-slate-700 text-sky-400 hover:bg-sky-900/40" : "bg-sky-50 text-sky-600 hover:bg-sky-100 border border-sky-200"}`}>
+                                                                            <Plus size={12} strokeWidth={3} />
+                                                                        </button>
+                                                                    </div>
+                                                                    {/* Price */}
+                                                                    <p className={`text-[13px] font-black shrink-0 tabular-nums ${dark ? "text-emerald-400" : "text-emerald-700"}`}>{fmt((itemObj.price || 0) * c.qty)}</p>
                                                                 </div>
-                                                                {/* Controls */}
-                                                                <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                                                                    <button onClick={() => handleUpdateTableItem(c, isWeightUnit(c.item?.unit) ? -0.1 : -1)} className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors ${dark ? "bg-slate-700 text-red-400 hover:bg-red-900/40" : "bg-red-50 text-red-500 hover:bg-red-100"}`}>
-                                                                        <Minus size={11} strokeWidth={3} />
-                                                                    </button>
-                                                                    <button onClick={() => handleUpdateTableItem(c, isWeightUnit(c.item?.unit) ? 0.1 : 1)} className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors ${dark ? "bg-slate-700 text-sky-400 hover:bg-sky-900/40" : "bg-sky-50 text-sky-500 hover:bg-sky-100"}`}>
-                                                                        <Plus size={11} strokeWidth={3} />
-                                                                    </button>
-                                                                </div>
-                                                                {/* Price */}
-                                                                <p className={`text-[13px] font-black shrink-0 tabular-nums ${dark ? "text-emerald-400" : "text-emerald-700"}`}>{fmt(c.item.price * c.qty)}</p>
-                                                            </div>
-                                                        ))}
+                                                            );
+                                                        })}
                                                     </div>
                                                 );
                                             })()}
@@ -3369,41 +4748,45 @@ export default function UbtPosPage() {
                                                     {/* Total Area */}
                                                     <div className="px-3 py-3">
                                                         {((selTable as any).extraPriceType === "Soatlik narx") && (
-                                                            <div className={`flex items-center justify-between px-3 py-2.5 mb-2 rounded-2xl border ${dark ? "bg-amber-950/30 border-amber-900/40" : "bg-amber-50 border-amber-100"}`}>
-                                                                <span className={`text-[11px] font-bold flex items-center gap-1.5 ${dark ? "text-amber-400" : "text-amber-700"}`}>
-                                                                    <Clock size={12} /> Vaqt:
-                                                                </span>
-                                                                {selTable.since ? (
-                                                                    <span className={`text-[14px] font-black tabular-nums ${dark ? "text-amber-300" : "text-amber-700"}`}>
-                                                                        <LiveTimerDisplay since={selTable.since} />
-                                                                    </span>
-                                                                ) : (
-                                                                    <button
-                                                                        onClick={handleStartTimer}
-                                                                        disabled={timerStarting}
-                                                                        className="px-3 py-1.5 rounded-xl bg-amber-500 text-white text-xs font-bold hover:bg-amber-600 active:scale-95 transition-all flex items-center justify-center gap-1"
-                                                                    >
-                                                                        {timerStarting ? <Loader size={13} className="animate-spin" /> : "Boshlash"}
-                                                                    </button>
-                                                                )}
-                                                            </div>
-                                                        )}
-                                                        <div className={`flex items-center justify-between px-3 py-3 rounded-2xl ${dark ? "bg-emerald-950/30 border border-emerald-900/30" : "bg-emerald-50 border border-emerald-100"}`}>
-                                                            <span className={`text-[11px] font-bold uppercase tracking-wider ${dark ? "text-emerald-500" : "text-emerald-700"}`}>Stol Jami:</span>
-                                                            <span className={`text-[18px] font-black tabular-nums ${dark ? "text-emerald-300" : "text-emerald-700"}`}>
-                                                                {(() => {
-                                                                    const subtotal = (tableOrders[selTable.id] || []).reduce((s: number, c: any) => s + c.item.price * c.qty, 0);
-                                                                    const isTimeBased = (selTable as any).extraPriceType === "Soatlik narx";
-                                                                    const timeFee = isTimeBased ? calcTimeFee(selTable.since, (selTable as any).extraPriceValue ?? 0) : 0;
-                                                                    return fmt(subtotal + timeFee);
-                                                                })()}
-                                                                <span className={`text-[10px] font-semibold ml-1 ${dark ? "text-emerald-600" : "text-emerald-500"}`}>UZS</span>
-                                                            </span>
-                                                        </div>
-                                                    </div>
+                                                             <div className={`flex items-center justify-between px-3 py-2.5 mb-2 rounded-2xl border ${dark ? "bg-amber-950/30 border-amber-900/40" : "bg-amber-50 border-amber-100"}`}>
+                                                                 <span className={`text-[11px] font-bold flex items-center gap-1.5 ${dark ? "text-amber-400" : "text-amber-700"}`}>
+                                                                     <Clock size={12} /> Vaqt:
+                                                                 </span>
+                                                                 {selTable.since ? (
+                                                                     <span className={`text-[14px] font-black tabular-nums ${dark ? "text-amber-300" : "text-amber-700"}`}>
+                                                                         <LiveTimerDisplay since={selTable.since} />
+                                                                     </span>
+                                                                 ) : (
+                                                                     <button
+                                                                         onClick={handleStartTimer}
+                                                                         disabled={timerStarting}
+                                                                         className="px-3 py-1.5 rounded-xl bg-amber-500 text-white text-xs font-bold hover:bg-amber-600 active:scale-95 transition-all flex items-center justify-center gap-1"
+                                                                     >
+                                                                         {timerStarting ? <Loader size={13} className="animate-spin" /> : "Boshlash"}
+                                                                     </button>
+                                                                 )}
+                                                             </div>
+                                                         )}
+                                                         <div className={`flex items-center justify-between px-3 py-3 rounded-2xl ${dark ? "bg-emerald-950/30 border border-emerald-900/30" : "bg-emerald-50 border border-emerald-100"}`}>
+                                                             <span className={`text-[11px] font-bold uppercase tracking-wider ${dark ? "text-emerald-500" : "text-emerald-700"}`}>Stol Jami:</span>
+                                                             <span className={`text-[18px] font-black tabular-nums ${dark ? "text-emerald-300" : "text-emerald-700"}`}>
+                                                                 {(() => {
+                                                                     const subtotal = (tableOrders[selTable.id] || []).reduce((s: number, c: any) => s + (c.item?.price ?? c.price ?? 0) * c.qty, 0);
+                                                                     const isTimeBased = (selTable as any).extraPriceType === "Soatlik narx";
+                                                                     const timeFee = isTimeBased ? calcTimeFee(selTable.since, (selTable as any).extraPriceValue ?? 0) : 0;
+                                                                     const isTableLoading = tableOrdersLoading === selTable.id;
+                                                                     const displayTotal = (subtotal === 0 && (selTable.amount ?? 0) > 0 && isTableLoading)
+                                                                         ? selTable.amount + timeFee
+                                                                         : subtotal + timeFee;
+                                                                     return fmt(displayTotal);
+                                                                 })()}
+                                                                 <span className={`text-[10px] font-semibold ml-1 ${dark ? "text-emerald-600" : "text-emerald-500"}`}>UZS</span>
+                                                             </span>
+                                                         </div>
+                                                     </div>
 
                                         {/* Action buttons footer — clean premium hierarchy */}
-                                        <div className={`shrink-0 border-t px-3 pt-3 pb-4 flex flex-col gap-2.5 ${dark ? "border-white/[0.06] bg-[#080f1c]" : "border-slate-100 bg-white"}`}>
+                                        <div className={`shrink-0 border-t px-3 pt-3 pb-4 flex flex-col gap-2.5 ${dark ? "border-white/[0.06] bg-slate-900" : "border-slate-100 bg-white"}`}>
 
                                             {/* Row 1: CHEK (secondary) + TASDIQLASH (primary) */}
                                             <div className="grid grid-cols-2 gap-2">
@@ -3425,23 +4808,47 @@ export default function UbtPosPage() {
                                                         try {
                                                             const token = store.kassirSession?.token || store.deviceSession?.token;
                                                             const authHdr: Record<string, string> = { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+                                                            const waiterName = store.kassirSession?.name || selTable.waiter || "Kassir";
+
+                                                            // 1. Buyurtmani DB ga to'liq saqlaymiz va stolni band qilamiz
+                                                            const saveRes = await fetch("/api/eviko/orders-db", {
+                                                                method: "PUT",
+                                                                headers: authHdr,
+                                                                body: JSON.stringify({
+                                                                    tableId: selTable.id,
+                                                                    items: allOrders,
+                                                                    waiterName: waiterName,
+                                                                }),
+                                                            });
+                                                            if (!saveRes.ok) {
+                                                                throw new Error("Buyurtmani saqlashda xatolik yuz berdi");
+                                                            }
+
+                                                            // 2. Oshxona chekini chiqaramiz
                                                             const hasBridge = typeof window !== "undefined" && !!(window as any).ipcAPI?.localPrint;
                                                             const r = await fetch("/api/eviko/print-kitchen", {
                                                                 method: "POST", headers: authHdr,
-                                                                body: JSON.stringify({ tableId: selTable.id, shotId: activeShot, waiterName: store.kassirSession?.name, clientPrint: hasBridge }),
+                                                                body: JSON.stringify({ tableId: selTable.id, shotId: activeShot, waiterName: waiterName, clientPrint: hasBridge }),
                                                             });
                                                             const d = await r.json().catch(() => ({}));
                                                             if (!r.ok || d.success === false) {
                                                                 const msg = (d.failed && d.failed.length) ? d.failed.join("\n") : (d.error || `HTTP ${r.status}`);
-                                                                alert("⚠️ Oshxona cheki chiqmadi:\n\n" + msg + "\n\nPrinter yoniq va ulanganini tekshiring.");
+                                                                console.warn("⚠️ Oshxona cheki chiqmadi:\n" + msg);
                                                             } else if (hasBridge && Array.isArray(d.jobs)) {
                                                                 for (const job of d.jobs) {
                                                                     const pr = await sendPrintJob(job, authHdr);
-                                                                    if (!pr.ok) alert(`⚠️ Oshxona cheki chiqmadi (${job.printerIp}).`);
+                                                                    if (!pr.ok) console.warn(`⚠️ Oshxona cheki chiqmadi (${job.printerIp}).`);
                                                                 }
                                                             }
+
+                                                            // 3. Stol holatini va buyurtmalarni yangilaymiz
+                                                            useStore.setState(s => ({
+                                                                smartTables: s.smartTables.map(t => t.id === selTable.id ? { ...t, status: "occupied" } : t)
+                                                            }));
+                                                            await store.fetchSmartTables();
+                                                            await fetchTableOrdersFromDB(selTable.id);
                                                         } catch (e: any) {
-                                                            alert("Chek chop etishda xato: " + (e?.message || "tarmoq xatosi"));
+                                                            alert("Tasdiqlashda xato: " + (e?.message || "tarmoq xatosi"));
                                                         } finally {
                                                             setTableConfirming(false);
                                                             setTableConfirmed(true);
@@ -3643,6 +5050,9 @@ export default function UbtPosPage() {
                                                     onClose={() => setShowTablePay(false)}
                                                     loading={tablePayLoading}
                                                     servicePct={selTable.serviceFee ?? 0}
+                                                    canPayCash={canPayCash}
+                                                    canPayCard={canPayCard}
+                                                    canPayDebt={canPayDebt}
                                                 />
                                             )}
 
@@ -3698,38 +5108,118 @@ export default function UbtPosPage() {
 
                 {/* TAKEAWAY TAB */}
                 {tab === "takeaway" && (
-                    <div className={`flex-1 overflow-hidden flex flex-col relative ${th.bg(dark)}`} >
-                        {/* Header bar */}
-                        <div className={`shrink-0 px-5 py-3 border-b flex items-center gap-3 ${th.header(dark)}`}>
-                            <div className="w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0" style={{ background: "linear-gradient(135deg,#3b82f6,#1d4ed8)" }}>
-                                <Package size={17} />
+                    <div className={`flex-1 overflow-hidden flex flex-col relative ${uiMode === "rkeeper" ? (dark ? "bg-[#0a0f1e]" : "bg-[#f0f4ff]") : th.bg(dark)}`}>
+
+                        {/* ── R-KEEPER TAKEAWAY HEADER ── */}
+                        {uiMode === "rkeeper" ? (
+                            <div className="shrink-0 flex items-center justify-between px-5 py-3 text-white shadow-xl" style={{ background: "linear-gradient(135deg,#1e40af 0%,#1d4ed8 60%,#2563eb 100%)" }}>
+                                <div className="flex items-center gap-3">
+                                    <div className="w-10 h-10 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shadow-inner">
+                                        <Package size={20} />
+                                    </div>
+                                    <div>
+                                        <p className="font-black text-xl leading-none tracking-tight">OLIB KETISH</p>
+                                        <p className="text-xs text-blue-200 font-bold mt-0.5 uppercase tracking-widest">Takeaway · {twOrders.length} ta zakaz</p>
+                                    </div>
+                                </div>
+                                <div className="flex items-center gap-3">
+                                    <div className="text-right">
+                                        <p className="text-[10px] text-blue-200 font-bold uppercase tracking-widest">Kutilmoqda</p>
+                                        <p className="text-2xl font-black leading-none">{twOrders.filter(o => o.status === "pending").length}</p>
+                                    </div>
+                                    <button
+                                        onClick={() => { setNewOrderCart([]); setShowTwMenu(true); }}
+                                        className="flex items-center gap-2 px-5 py-2.5 rounded-xl font-black text-sm bg-white text-blue-700 hover:bg-blue-50 active:scale-[0.97] transition-all shadow-lg">
+                                        <Plus size={16} /> Yangi zakaz
+                                    </button>
+                                </div>
                             </div>
-                            <div className="flex-1 min-w-0">
-                                <p className={`font-black text-base leading-none ${dark ? "text-slate-100" : "text-gray-900"}`}>Olib ketish</p>
-                                <p className="text-[11px] text-gray-400 mt-0.5">{twOrders.filter(o => o.status === "pending").length} ta kutilmoqda</p>
+                        ) : (
+                            /* ── KLASSIK TAKEAWAY HEADER ── */
+                            <div className={`shrink-0 px-5 py-3 border-b flex items-center gap-3 ${th.header(dark)}`}>
+                                <div className="w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0" style={{ background: "linear-gradient(135deg,#3b82f6,#1d4ed8)" }}>
+                                    <Package size={17} />
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                    <p className={`font-black text-base leading-none ${dark ? "text-slate-100" : "text-gray-900"}`}>Olib ketish</p>
+                                    <p className="text-[11px] text-gray-400 mt-0.5">{twOrders.filter(o => o.status === "pending").length} ta kutilmoqda</p>
+                                </div>
+                                <button
+                                    onClick={() => { setNewOrderCart([]); setShowTwMenu(true); }}
+                                    className="flex items-center gap-2 px-4 py-2.5 rounded-2xl text-white font-black text-sm shadow-lg active:scale-[0.97] transition-all"
+                                    style={{ background: "linear-gradient(135deg,#3b82f6,#1d4ed8)", boxShadow: "0 4px 14px #3b82f655" }}>
+                                    <Plus size={16} /> Yangi zakaz
+                                </button>
                             </div>
-                            <button
-                                onClick={() => { setNewOrderCart([]); setShowTwMenu(true); }}
-                                className="flex items-center gap-2 px-4 py-2.5 rounded-2xl text-white font-black text-sm shadow-lg active:scale-[0.97] transition-all"
-                                style={{ background: "linear-gradient(135deg,#3b82f6,#1d4ed8)", boxShadow: "0 4px 14px #3b82f655" }}>
-                                <Plus size={16} /> Yangi zakaz
-                            </button>
-                        </div>
-                        {/* Orders grid */}
+                        )}
+
+                        {/* ── ORDERS CONTENT ── */}
                         <div className="flex-1 overflow-y-auto p-4">
                             {twOrders.length === 0 ? (
                                 <div className="flex flex-col items-center justify-center h-full gap-4">
-                                    <div className={`w-20 h-20 rounded-3xl flex items-center justify-center ${dark ? "bg-blue-900/40" : "bg-blue-50"}`}>
-                                        <ShoppingBag size={40} className="text-blue-200" />
+                                    <div className={`w-20 h-20 rounded-3xl flex items-center justify-center ${uiMode === "rkeeper" ? "bg-blue-600/20 border-2 border-blue-500/30" : (dark ? "bg-blue-900/40" : "bg-blue-50")}`}>
+                                        <ShoppingBag size={40} className={uiMode === "rkeeper" ? "text-blue-400" : "text-blue-200"} />
                                     </div>
-                                    <p className={`text-base font-bold ${th.sub(dark)}`}>Hali zakaz qilinmagan</p>
+                                    <p className={`text-base font-bold ${dark ? "text-slate-400" : "text-slate-500"}`}>Hali zakaz yo&apos;q</p>
                                     <button onClick={() => { setNewOrderCart([]); setShowTwMenu(true); }}
-                                        className="flex items-center gap-2 px-5 py-3 rounded-2xl text-white font-black text-sm shadow-lg"
+                                        className={`flex items-center gap-2 px-5 py-3 rounded-2xl text-white font-black text-sm shadow-lg ${uiMode === "rkeeper" ? "rounded-xl" : "rounded-2xl"}`}
                                         style={{ background: "linear-gradient(135deg,#3b82f6,#1d4ed8)" }}>
                                         <Plus size={16} /> Yangi zakaz qo&apos;shish
                                     </button>
                                 </div>
+                            ) : uiMode === "rkeeper" ? (
+                                /* ── R-KEEPER CARD GRID ── */
+                                <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))" }}>
+                                    {twOrders.map((o, idx) => {
+                                        const isPending = o.status === "pending";
+                                        const isDone    = o.status === "done";
+                                        const elapsed   = (() => {
+                                            const [hh, mm] = (o.time || "00:00").split(":").map(Number);
+                                            const orderMs  = new Date().setHours(hh, mm, 0, 0);
+                                            return Math.max(0, Math.floor((Date.now() - orderMs) / 60000));
+                                        })();
+                                        return (
+                                            <button key={o.id} onClick={() => setSelOrder(o)}
+                                                className={`relative flex flex-col justify-between p-4 rounded-2xl border-2 text-left transition-all active:scale-[0.97] shadow-lg min-h-[150px]
+                                                    ${isDone
+                                                        ? (dark ? "bg-gradient-to-br from-emerald-900 to-green-950 border-emerald-600/50 shadow-emerald-900/20" : "bg-gradient-to-br from-emerald-50 to-green-100 border-emerald-300 shadow-emerald-100")
+                                                        : elapsed > 30
+                                                            ? (dark ? "bg-gradient-to-br from-rose-900 to-red-950 border-rose-600/50 shadow-rose-900/20" : "bg-gradient-to-br from-rose-50 to-red-100 border-rose-300 shadow-rose-100")
+                                                            : (dark ? "bg-gradient-to-br from-blue-900 to-indigo-950 border-blue-600/50 shadow-blue-900/20" : "bg-gradient-to-br from-blue-50 to-indigo-100 border-blue-300 shadow-blue-100")
+                                                    }`}>
+                                                {/* Top: number + status badge */}
+                                                <div className="flex items-start justify-between w-full">
+                                                    <div className="flex items-center gap-2">
+                                                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center shadow-sm ${isDone ? "bg-emerald-500" : elapsed > 30 ? "bg-rose-500" : "bg-blue-600"}`}>
+                                                            <Package size={18} className="text-white" />
+                                                        </div>
+                                                        <div>
+                                                            <p className={`text-xl font-black leading-none ${dark ? "text-white" : "text-slate-800"}`}>#{o.num}</p>
+                                                            <p className={`text-[10px] font-bold uppercase tracking-widest mt-0.5 ${isDone ? (dark ? "text-emerald-400" : "text-emerald-600") : elapsed > 30 ? (dark ? "text-rose-400" : "text-rose-600") : (dark ? "text-blue-300" : "text-blue-600")}`}>
+                                                                {isDone ? "✓ TAYYOR" : elapsed > 30 ? "⚠ KECHIKDI" : "⏳ KUTILMOQDA"}
+                                                            </p>
+                                                        </div>
+                                                    </div>
+                                                    <span className={`text-[11px] font-black px-2 py-1 rounded-lg ${isDone ? "bg-emerald-500 text-white" : elapsed > 30 ? "bg-rose-500 text-white" : "bg-blue-600 text-white"}`}>
+                                                        {elapsed} min
+                                                    </span>
+                                                </div>
+                                                {/* Middle: customer info */}
+                                                <div className="my-2">
+                                                    {o.name && <p className={`text-sm font-bold flex items-center gap-1 ${dark ? "text-slate-200" : "text-slate-700"}`}><User size={11}/> {o.name}</p>}
+                                                    {o.phone && <p className={`text-xs flex items-center gap-1 mt-0.5 ${dark ? "text-slate-400" : "text-slate-500"}`}><Phone size={10}/> {o.phone}</p>}
+                                                </div>
+                                                {/* Bottom: total + time */}
+                                                <div className={`flex items-center justify-between pt-2 border-t ${isDone ? (dark ? "border-emerald-700/40" : "border-emerald-200") : elapsed > 30 ? (dark ? "border-rose-700/40" : "border-rose-200") : (dark ? "border-blue-700/40" : "border-blue-200")}`}>
+                                                    <span className={`text-base font-black ${isDone ? (dark ? "text-emerald-300" : "text-emerald-700") : elapsed > 30 ? (dark ? "text-rose-300" : "text-rose-700") : (dark ? "text-blue-300" : "text-blue-700")}`}>{fmt(o.total)} <span className="text-[10px] font-bold opacity-70">UZS</span></span>
+                                                    <span className={`text-[11px] font-bold ${dark ? "text-slate-400" : "text-slate-500"}`}>{o.time}</span>
+                                                </div>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
                             ) : (
+                                /* ── KLASSIK CARD GRID ── */
                                 <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
                                     {twOrders.map(o => (
                                         <button key={o.id} onClick={() => setSelOrder(o)}
@@ -3887,6 +5377,9 @@ export default function UbtPosPage() {
                                         total={newOrderCart.reduce((s, c) => s + c.item.price * c.qty, 0)}
                                         loading={false}
                                         onClose={() => setNewOrderPaying(false)}
+                                        canPayCash={canPayCash}
+                                        canPayCard={canPayCard}
+                                        canPayDebt={canPayDebt}
                                         onPay={async (method, customerId, payments) => {
                                             // Create Transaction in DB (records the payment)
                                             await saveTwOrders(newOrderCart, custName, custPhone, method, customerId, payments);
@@ -3904,49 +5397,136 @@ export default function UbtPosPage() {
 
                 {/* DELIVERY TAB */}
                 {tab === "delivery" && (
-                    <div className={`flex-1 overflow-hidden flex flex-col relative ${th.bg(dark)}`} >
-                        {/* Header bar */}
-                        <div className={`shrink-0 px-5 py-3 border-b flex items-center gap-3 ${th.header(dark)}`}>
-                            <div className="w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0" style={{ background: "linear-gradient(135deg,#a855f7,#7c3aed)" }}>
-                                <Bike size={17} />
+                    <div className={`flex-1 overflow-hidden flex flex-col relative ${uiMode === "rkeeper" ? (dark ? "bg-[#0a0f1e]" : "bg-[#f5f0ff]") : th.bg(dark)}`}>
+
+                        {/* ── R-KEEPER DELIVERY HEADER ── */}
+                        {uiMode === "rkeeper" ? (
+                            <div className="shrink-0 flex items-center justify-between px-5 py-3 text-white shadow-xl" style={{ background: "linear-gradient(135deg,#6b21a8 0%,#7c3aed 60%,#8b5cf6 100%)" }}>
+                                <div className="flex items-center gap-3">
+                                    <div className="w-10 h-10 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shadow-inner">
+                                        <Bike size={20} />
+                                    </div>
+                                    <div>
+                                        <p className="font-black text-xl leading-none tracking-tight">YETKAZIB BERISH</p>
+                                        <p className="text-xs text-purple-200 font-bold mt-0.5 uppercase tracking-widest">Delivery · {dlOrders.length} ta zakaz</p>
+                                    </div>
+                                </div>
+                                <div className="flex items-center gap-3">
+                                    <div className="text-right">
+                                        <p className="text-[10px] text-purple-200 font-bold uppercase tracking-widest">Yo&apos;lda</p>
+                                        <p className="text-2xl font-black leading-none">{dlOrders.filter(o => o.status === "delivering").length}</p>
+                                    </div>
+                                    <div className="text-right">
+                                        <p className="text-[10px] text-purple-200 font-bold uppercase tracking-widest">Kutilmoqda</p>
+                                        <p className="text-2xl font-black leading-none">{dlOrders.filter(o => o.status === "pending").length}</p>
+                                    </div>
+                                    <button
+                                        onClick={() => { setNewOrderCart([]); setShowDlMenu(true); }}
+                                        className="flex items-center gap-2 px-5 py-2.5 rounded-xl font-black text-sm bg-white text-purple-700 hover:bg-purple-50 active:scale-[0.97] transition-all shadow-lg">
+                                        <Plus size={16} /> Yangi zakaz
+                                    </button>
+                                </div>
                             </div>
-                            <div className="flex-1 min-w-0">
-                                <p className={`font-black text-base leading-none ${dark ? "text-slate-100" : "text-gray-900"}`}>Yetkazib berish</p>
-                                <p className="text-[11px] text-gray-400 mt-0.5">{dlOrders.filter(o => o.status === "pending").length} ta kutilmoqda</p>
+                        ) : (
+                            /* ── KLASSIK DELIVERY HEADER ── */
+                            <div className={`shrink-0 px-5 py-3 border-b flex items-center gap-3 ${th.header(dark)}`}>
+                                <div className="w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0" style={{ background: "linear-gradient(135deg,#a855f7,#7c3aed)" }}>
+                                    <Bike size={17} />
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                    <p className={`font-black text-base leading-none ${dark ? "text-slate-100" : "text-gray-900"}`}>Yetkazib berish</p>
+                                    <p className="text-[11px] text-gray-400 mt-0.5">{dlOrders.filter(o => o.status === "pending").length} ta kutilmoqda</p>
+                                </div>
+                                <button
+                                    onClick={() => { setNewOrderCart([]); setShowDlMenu(true); }}
+                                    className="flex items-center gap-2 px-4 py-2.5 rounded-2xl text-white font-black text-sm shadow-lg active:scale-[0.97] transition-all"
+                                    style={{ background: "linear-gradient(135deg,#a855f7,#7c3aed)", boxShadow: "0 4px 14px #a855f755" }}>
+                                    <Plus size={16} /> Yangi zakaz
+                                </button>
                             </div>
-                            <button
-                                onClick={() => { setNewOrderCart([]); setShowDlMenu(true); }}
-                                className="flex items-center gap-2 px-4 py-2.5 rounded-2xl text-white font-black text-sm shadow-lg active:scale-[0.97] transition-all"
-                                style={{ background: "linear-gradient(135deg,#a855f7,#7c3aed)", boxShadow: "0 4px 14px #a855f755" }}>
-                                <Plus size={16} /> Yangi zakaz
-                            </button>
-                        </div>
-                        {/* Orders grid */}
+                        )}
+
+                        {/* ── ORDERS CONTENT ── */}
                         <div className="flex-1 overflow-y-auto p-4">
                             {/* Faqat pending va delivering (yetkazilmagan) orderlarni ko'rsatamiz */}
                             {dlOrders.filter(o => o.status !== "done").length === 0 ? (
                                 <div className="flex flex-col items-center justify-center h-full gap-4">
-                                    <div className={`w-20 h-20 rounded-3xl flex items-center justify-center ${dark ? "bg-purple-900/40" : "bg-purple-50"}`}>
-                                        <Bike size={40} className="text-purple-200" />
+                                    <div className={`w-20 h-20 rounded-3xl flex items-center justify-center ${uiMode === "rkeeper" ? "bg-purple-600/20 border-2 border-purple-500/30" : (dark ? "bg-purple-900/40" : "bg-purple-50")}`}>
+                                        <Bike size={40} className={uiMode === "rkeeper" ? "text-purple-400" : "text-purple-200"} />
                                     </div>
-                                    <p className={`text-base font-bold ${th.sub(dark)}`}>Hali zakaz qilinmagan</p>
+                                    <p className={`text-base font-bold ${dark ? "text-slate-400" : "text-slate-500"}`}>Hali zakaz yo&apos;q</p>
                                     <button onClick={() => { setNewOrderCart([]); setShowDlMenu(true); }}
                                         className="flex items-center gap-2 px-5 py-3 rounded-2xl text-white font-black text-sm shadow-lg"
                                         style={{ background: "linear-gradient(135deg,#a855f7,#7c3aed)" }}>
                                         <Plus size={16} /> Yangi zakaz qo&apos;shish
                                     </button>
                                 </div>
+                            ) : uiMode === "rkeeper" ? (
+                                /* ── R-KEEPER DELIVERY CARD GRID ── */
+                                <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))" }}>
+                                    {dlOrders.filter(o => o.status !== "done").map((o) => {
+                                        const isDelivering = o.status === "delivering";
+                                        const isPending    = o.status === "pending";
+                                        const elapsed = (() => {
+                                            const [hh, mm] = (o.time || "00:00").split(":").map(Number);
+                                            const orderMs  = new Date().setHours(hh, mm, 0, 0);
+                                            return Math.max(0, Math.floor((Date.now() - orderMs) / 60000));
+                                        })();
+                                        const isLate = elapsed > 45;
+                                        return (
+                                            <button key={o.id} onClick={() => setSelOrder(o)}
+                                                className={`relative flex flex-col justify-between p-4 rounded-2xl border-2 text-left transition-all active:scale-[0.97] shadow-lg min-h-[165px]
+                                                    ${isDelivering
+                                                        ? (dark ? "bg-gradient-to-br from-purple-900 to-violet-950 border-purple-600/50 shadow-purple-900/20" : "bg-gradient-to-br from-purple-50 to-violet-100 border-purple-300 shadow-purple-100")
+                                                        : isLate
+                                                            ? (dark ? "bg-gradient-to-br from-rose-900 to-red-950 border-rose-600/50 shadow-rose-900/20" : "bg-gradient-to-br from-rose-50 to-red-100 border-rose-300 shadow-rose-100")
+                                                            : (dark ? "bg-gradient-to-br from-amber-900 to-orange-950 border-amber-600/50 shadow-amber-900/20" : "bg-gradient-to-br from-amber-50 to-orange-100 border-amber-300 shadow-amber-100")
+                                                    }`}>
+                                                {/* Top */}
+                                                <div className="flex items-start justify-between w-full">
+                                                    <div className="flex items-center gap-2">
+                                                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center shadow-sm ${isDelivering ? "bg-purple-600" : isLate ? "bg-rose-500" : "bg-amber-500"}`}>
+                                                            <Bike size={18} className="text-white" />
+                                                        </div>
+                                                        <div>
+                                                            <p className={`text-xl font-black leading-none ${dark ? "text-white" : "text-slate-800"}`}>#{o.num}</p>
+                                                            <p className={`text-[10px] font-bold uppercase tracking-widest mt-0.5 ${isDelivering ? (dark ? "text-purple-400" : "text-purple-600") : isLate ? (dark ? "text-rose-400" : "text-rose-600") : (dark ? "text-amber-400" : "text-amber-600")}`}>
+                                                                {isDelivering ? "🚴 YO'LDA" : isLate ? "⚠ KECHIKDI" : "⏳ KUTILMOQDA"}
+                                                            </p>
+                                                        </div>
+                                                    </div>
+                                                    <span className={`text-[11px] font-black px-2 py-1 rounded-lg ${isDelivering ? "bg-purple-600 text-white" : isLate ? "bg-rose-500 text-white" : "bg-amber-500 text-white"}`}>
+                                                        {elapsed} min
+                                                    </span>
+                                                </div>
+                                                {/* Middle */}
+                                                <div className="my-2 space-y-0.5">
+                                                    {o.name && <p className={`text-sm font-bold flex items-center gap-1 ${dark ? "text-slate-200" : "text-slate-700"}`}><User size={11}/> {o.name}</p>}
+                                                    {o.phone && <p className={`text-xs flex items-center gap-1 ${dark ? "text-slate-400" : "text-slate-500"}`}><Phone size={10}/> {o.phone}</p>}
+                                                    {o.addr && <p className={`text-xs flex items-center gap-1 truncate ${dark ? "text-slate-400" : "text-slate-500"}`}><MapPin size={10}/> {o.addr}</p>}
+                                                    {o.courierName && <p className={`text-xs flex items-center gap-1 ${dark ? "text-purple-400" : "text-purple-600"}`}><Bike size={10}/> {o.courierName}</p>}
+                                                </div>
+                                                {/* Bottom */}
+                                                <div className={`flex items-center justify-between pt-2 border-t ${isDelivering ? (dark ? "border-purple-700/40" : "border-purple-200") : isLate ? (dark ? "border-rose-700/40" : "border-rose-200") : (dark ? "border-amber-700/40" : "border-amber-200")}`}>
+                                                    <span className={`text-base font-black ${isDelivering ? (dark ? "text-purple-300" : "text-purple-700") : isLate ? (dark ? "text-rose-300" : "text-rose-700") : (dark ? "text-amber-300" : "text-amber-700")}`}>{fmt(o.total)} <span className="text-[10px] font-bold opacity-70">UZS</span></span>
+                                                    <span className={`text-[11px] font-bold ${dark ? "text-slate-400" : "text-slate-500"}`}>{o.time}</span>
+                                                </div>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
                             ) : (
+                                /* ── KLASSIK DELIVERY CARD GRID ── */
                                 <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
                                     {dlOrders.filter(o => o.status !== "done").map(o => (
                                         <button key={o.id} onClick={() => setSelOrder(o)}
                                             className={`p-3 rounded-2xl border-2 text-left transition-all hover:scale-[1.02] active:scale-[0.98] shadow-sm
-                                                ${o.status === "done" ? (dark ? "bg-gray-800 border-emerald-900 shadow-none" : "bg-white border-emerald-200") : 
+                                                ${o.status === "done" ? (dark ? "bg-gray-800 border-emerald-900 shadow-none" : "bg-white border-emerald-200") :
                                                   o.status === "delivering" ? (dark ? "bg-gray-800 border-purple-900 shadow-none" : "bg-white border-purple-200") :
                                                   (dark ? "bg-gray-800 border-amber-900 shadow-none" : "bg-white border-amber-200")}`}>
                                             <div className="flex items-center justify-between mb-2">
                                                 <span className={`font-black text-lg ${th.label(dark)}`}>#{o.num}</span>
-                                                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${o.status === "done" ? (dark ? "bg-emerald-900 text-emerald-300" : "bg-emerald-100 text-emerald-700") : 
+                                                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${o.status === "done" ? (dark ? "bg-emerald-900 text-emerald-300" : "bg-emerald-100 text-emerald-700") :
                                                     o.status === "delivering" ? (dark ? "bg-purple-900 text-purple-300" : "bg-purple-100 text-purple-700") :
                                                     (dark ? "bg-amber-900 text-amber-300" : "bg-amber-100 text-amber-800")}`}>
                                                     {o.status === "done" ? "Yetkazildi" : (o.status === "delivering" ? "Yetkazilmoqda" : "Kutilmoqda")}
@@ -4075,6 +5655,9 @@ export default function UbtPosPage() {
                                         total={newOrderCart.reduce((s, c) => s + c.item.price * c.qty, 0)}
                                         loading={false}
                                         onClose={() => setNewOrderPaying(false)}
+                                        canPayCash={canPayCash}
+                                        canPayCard={canPayCard}
+                                        canPayDebt={canPayDebt}
                                         onPay={async (method, customerId, payments) => {
                                             const total = Math.round(newOrderCart.reduce((s, c) => s + c.item.price * c.qty, 0));
                                             await saveDlOrders(newOrderCart, custName, custPhone, custAddr, method, customerId, payments);
@@ -4342,6 +5925,9 @@ export default function UbtPosPage() {
                                 total={selOrder.total}
                                 loading={false}
                                 onClose={() => setPayingOrder(false)}
+                                canPayCash={canPayCash}
+                                canPayCard={canPayCard}
+                                canPayDebt={canPayDebt}
                                 onPay={async (method, customerId, payments) => {
                                     const isTw = twOrders.some(o => o.id === selOrder.id);
                                     const token = store.kassirSession?.token || store.deviceSession?.token;
@@ -4353,35 +5939,66 @@ export default function UbtPosPage() {
                                             await saveTwOrders(selOrder.items, selOrder.name, selOrder.phone, method, customerId, payments);
                                         } else {
                                             // Delivery order: pay via pay API + update delivery status
-                                            const payRes = await fetch("/api/eviko/pay", {
-                                                method: "POST", headers: hdrs,
-                                                body: JSON.stringify({
-                                                    tableId: null,
-                                                    items: selOrder.items.filter((c: any) => c?.item).map((c: any) => ({ menuItemId: c.item.id, name: c.item.name, qty: c.qty, price: c.item.price })),
-                                                    paymentMethod: method,
-                                                    payments,
-                                                    customerId,
-                                                    total: Math.round(selOrder.total),
-                                                    orderType: "delivery",
-                                                    customerName: selOrder.name,
-                                                    customerPhone: selOrder.phone,
-                                                    deliveryAddress: selOrder.addr,
-                                                }),
-                                            });
-                                            if (!payRes.ok) {
-                                                const e = await payRes.json().catch(() => ({}));
-                                                alert(e.error || "To'lov amalga oshmadi");
-                                                return;
+                                            let paidOnline = false;
+                                            if (isOnline) {
+                                                try {
+                                                    const payRes = await fetch("/api/eviko/pay", {
+                                                        method: "POST", headers: hdrs,
+                                                        body: JSON.stringify({
+                                                            tableId: null,
+                                                            items: selOrder.items.filter((c: any) => c?.item).map((c: any) => ({ menuItemId: c.item.id, name: c.item.name, qty: c.qty, price: c.item.price })),
+                                                            paymentMethod: method,
+                                                            payments,
+                                                            customerId,
+                                                            total: Math.round(selOrder.total),
+                                                            orderType: "delivery",
+                                                            customerName: selOrder.name,
+                                                            customerPhone: selOrder.phone,
+                                                            deliveryAddress: selOrder.addr,
+                                                        }),
+                                                    });
+                                                    if (payRes.ok) {
+                                                        paidOnline = true;
+                                                        fetch("/api/eviko/yetkazish", {
+                                                            method: "PATCH", headers: hdrs,
+                                                            body: JSON.stringify({ id: String(selOrder.id), status: "delivered", isPaid: true }),
+                                                        }).catch(() => {});
+                                                    } else if (payRes.status !== 502 && payRes.status !== 503 && payRes.status !== 504) {
+                                                        const e = await payRes.json().catch(() => ({}));
+                                                        alert(e.error || "To'lov amalga oshmadi");
+                                                        return;
+                                                    }
+                                                } catch (e) {
+                                                    console.warn("[Delivery pay] Tarmoq xatosi, offline saqlanmoqda...", e);
+                                                }
                                             }
-                                            // Mark delivery order as delivered in DB (always attempt)
-                                            fetch("/api/eviko/yetkazish", {
-                                                method: "PATCH", headers: hdrs,
-                                                body: JSON.stringify({ id: String(selOrder.id), status: "delivered", isPaid: true }),
-                                            }).catch(() => {});
+
+                                            if (!paidOnline) {
+                                                try {
+                                                    await addOfflineOrder({
+                                                        tableName: `Dostavka: ${selOrder.name || "Mijoz"} (${selOrder.addr || ""})`,
+                                                        waiterName: store.kassirSession?.name || "Kassir",
+                                                        items: selOrder.items.filter((c: any) => c?.item).map((c: any) => ({
+                                                            id: c.item.id,
+                                                            name: c.item.name,
+                                                            qty: c.qty,
+                                                            price: c.item.price,
+                                                            printerIp: (c.item as any)?.printerIp,
+                                                        })),
+                                                        paymentMethod: method,
+                                                        payments,
+                                                        total: Math.round(selOrder.total),
+                                                        customerId: customerId || null,
+                                                    });
+                                                    setPendingOfflineCount(prev => prev + 1);
+                                                    setIsOnline(false);
+                                                } catch (err) {
+                                                    console.error("[Delivery offline save err]", err);
+                                                }
+                                            }
                                         }
-                                    } catch {
-                                        alert("Server bilan bog'lanishda xatolik");
-                                        return;
+                                    } catch (e) {
+                                        console.warn("[payingOrder err]", e);
                                     }
                                     // Remove from local state immediately
                                     if (isTw) setTwOrders((prev: any[]) => prev.filter((x: any) => x.id !== selOrder.id));
@@ -4889,6 +6506,20 @@ export default function UbtPosPage() {
                     </div>
                 </div>
             )}
+
+            {/* Receipts & Refund Modal */}
+            <ReceiptsRefundModal
+                isOpen={showRefundModal}
+                onClose={() => setShowRefundModal(false)}
+                dark={dark}
+                kassirName={waiterName}
+                token={store.kassirSession?.token || store.deviceSession?.token}
+                hasVoidPerm={hasRefundPerm}
+                requireCancelCode={requireCancelCode}
+                onSuccess={() => {
+                    store.fetchSmartTables();
+                }}
+            />
 
     </PosCtx.Provider>
     );

@@ -6,6 +6,7 @@ import {
     RotateCw, AlertTriangle, Printer, Trash2, TrendingUp, ChevronDown, CheckSquare
 } from "lucide-react";
 import { useLang } from "@/lib/LangContext";
+import * as XLSX from "xlsx";
 
 
 interface Product {
@@ -354,6 +355,50 @@ export default function OmborKirimPage() {
         .filter((k: any) => new Date(k.createdAt).toDateString() === new Date().toDateString())
         .reduce((s: number, k: any) => s + (k.totalCostUzs || toUzs(k.totalCost || 0, k.currency || "UZS")), 0);
 
+    const exportToExcel = () => {
+        try {
+            const flatData: any[] = [];
+            filtered.forEach((k: any) => {
+                const dateStr = new Date(k.createdAt).toLocaleString("ru-RU");
+                if (k.items && k.items.length > 0) {
+                    k.items.forEach((item: any) => {
+                        flatData.push({
+                            "Hujjat №": k.invoiceNo || k.documentId || k.id,
+                            "Sana": dateStr,
+                            "Yetkazib beruvchi": k.supplier || "—",
+                            "Ombor": k.warehouse || "Asosiy Ombor",
+                            "Mahsulot": item.productName,
+                            "Miqdor": item.quantity,
+                            "Birlik": item.unit,
+                            "Tannarx": item.costPrice,
+                            "Valyuta": k.currency || "UZS",
+                            "Jami (UZS)": item.totalCostUzs || item.totalCost
+                        });
+                    });
+                } else {
+                    flatData.push({
+                        "Hujjat №": k.invoiceNo || k.documentId || k.id,
+                        "Sana": dateStr,
+                        "Yetkazib beruvchi": k.supplier || "—",
+                        "Ombor": k.warehouse || "Asosiy Ombor",
+                        "Mahsulot": "—",
+                        "Miqdor": k.totalQuantity || 0,
+                        "Birlik": "—",
+                        "Tannarx": 0,
+                        "Valyuta": k.currency || "UZS",
+                        "Jami (UZS)": k.totalCostUzs || k.totalCost
+                    });
+                }
+            });
+            const ws = XLSX.utils.json_to_sheet(flatData);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "Kirimlar");
+            XLSX.writeFile(wb, `Kirimlar_${new Date().toISOString().slice(0, 10)}.xlsx`);
+        } catch (e) {
+            console.error("Excel eksport xatosi:", e);
+        }
+    };
+
     return (
         <div className="animate-fade-in bg-slate-50 min-h-full flex flex-col">
             {/* Header */}
@@ -364,7 +409,9 @@ export default function OmborKirimPage() {
                         <p className="text-sm text-slate-500 mt-1">{t('nav.nom_raw')} {t('common.and') || 'va'} {t('nav.nom_dishes')} {t('nav.ombor_kirim')} tarixi</p>
                     </div>
                     <div className="flex flex-wrap items-center gap-3">
-                        <button className="flex items-center gap-2 px-4 py-2.5 bg-white border-2 border-emerald-500 text-emerald-600 rounded-xl text-sm font-bold hover:bg-emerald-50 transition-all shadow-sm">
+                        <button
+                            onClick={exportToExcel}
+                            className="flex items-center gap-2 px-4 py-2.5 bg-white border-2 border-emerald-500 text-emerald-600 rounded-xl text-sm font-bold hover:bg-emerald-50 transition-all shadow-sm">
                             <FileSpreadsheet size={18} /> Excel
                         </button>
                         <button

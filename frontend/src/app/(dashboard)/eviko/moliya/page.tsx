@@ -10,7 +10,7 @@ import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer, Legend } from "recha
 import { useLang } from "@/lib/LangContext";
 
 const INCOME_CATEGORIES = ["Sotuv tushumi", "Boshqa kirim", "Qarz qaytarish", "Invest"];
-const EXPENSE_CATEGORIES = ["Ijara", "Maosh / Oylik", "Bozor-ochar (xomashyo)", "Kommunal (suv, gaz, elektr)", "Reklama", "Transport", "Soliq", "Jihozlar ta'miri", "Boshqa xarajat"];
+const EXPENSE_CATEGORIES = ["Ijara", "Maosh / Oylik", "Bozor-ochar (xomashyo)", "Mijozdan qaytaruv", "Kommunal (suv, gaz, elektr)", "Reklama", "Transport", "Soliq", "Jihozlar ta'miri", "Boshqa xarajat"];
 const COLORS = ["#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#14b8a6", "#f97316", "#ec4899", "#06b6d4"];
 
 const fmt = (n: number) => Math.round(n).toLocaleString("uz-UZ");

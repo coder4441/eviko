@@ -5,22 +5,22 @@ import { prisma } from "@/lib/backend/db";
 import { jwtVerify } from "jose";
 import { JWT_SECRET } from "@/lib/backend/jwt";
 
-async function getAuth(request) {
+async function getAuth(request: NextRequest) {
     try {
         const session = await getSession();
-        if (session?.tenantId) return { tenantId: session.tenantId, staffName: session.name || null };
+        if (session?.tenantId) return { tenantId: session.tenantId, staffName: (session as any).name || null };
     } catch {}
     const authHeader = request.headers.get("Authorization");
     if (authHeader?.startsWith("Bearer ")) {
         try {
             const { payload } = await jwtVerify(authHeader.slice(7), JWT_SECRET);
-            if (payload.tenantId) return { tenantId: payload.tenantId, staffName: payload.name || null };
+            if (payload.tenantId) return { tenantId: String(payload.tenantId), staffName: payload.name ? String(payload.name) : null };
         } catch {}
     }
     return null;
 }
 
-export async function POST(request) {
+export async function POST(request: NextRequest) {
     try {
         const auth = await getAuth(request);
         if (!auth) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -44,7 +44,7 @@ export async function POST(request) {
             where: {
                 tenantId: auth.tenantId,
                 date: { gte: startTime, lte: endTime },
-                type: "kirim"
+                type: { in: ["income", "kirim"] }
             }
         });
 
@@ -52,27 +52,52 @@ export async function POST(request) {
             where: {
                 tenantId: auth.tenantId,
                 date: { gte: startTime, lte: endTime },
-                type: "chiqim"
+                type: { in: ["expense", "chiqim"] }
             }
         });
 
         let cashTotal = 0;
         let cardTotal = 0;
         let mixedTotal = 0;
+        let onlineTotal = 0;
+        let debtTotal = 0;
         let salesTotal = 0;
 
         for (const r of kassiRecords) {
             salesTotal += r.amount;
-            const m = r.paymentMethod?.toLowerCase() || "";
-            if (m.includes("naqd") || m.includes("cash")) cashTotal += r.amount;
-            else if (m.includes("karta") || m.includes("card") || m.includes("plastik")) cardTotal += r.amount;
-            else if (m.includes("aralash") || m.includes("mixed")) mixedTotal += r.amount;
-            else cashTotal += r.amount;
+            const m = (r.paymentMethod || "").toLowerCase().trim();
+            const cat = (r.category || "").toLowerCase();
+
+            if (m.includes("qarz") || m.includes("nasiya") || cat.includes("qarz")) {
+                debtTotal += r.amount;
+            } else if (m.includes("karta") || m.includes("card") || m.includes("plastik") || m.includes("terminal")) {
+                cardTotal += r.amount;
+            } else if (m.includes("click") || m.includes("payme") || m.includes("uzum") || m.includes("qr") || m.includes("app")) {
+                onlineTotal += r.amount;
+                cardTotal += r.amount;
+            } else if (m.includes("aralash") || m.includes("mixed")) {
+                mixedTotal += r.amount;
+            } else if (m.includes("naqd") || m.includes("cash")) {
+                cashTotal += r.amount;
+            } else {
+                // Noma'lum to'lov usullarini naqd pulga qo'shib yuborilmaydi (kamomad keltirib chiqarmaslik uchun)
+                cardTotal += r.amount;
+            }
         }
 
-        const expensesTotal = expenseRecords.reduce((s, r) => s + r.amount, 0);
-        const expectedCash = shift.initialCash + cashTotal - expensesTotal;
-        const actualCashNum = parseFloat(actualCash) || 0;
+        let cashExpenses = 0;
+        let otherExpenses = 0;
+        for (const e of expenseRecords) {
+            const m = (e.paymentMethod || "").toLowerCase();
+            if (m.includes("karta") || m.includes("card") || m.includes("bank") || m.includes("click")) {
+                otherExpenses += e.amount;
+            } else {
+                cashExpenses += e.amount;
+            }
+        }
+        const expensesTotal = cashExpenses + otherExpenses;
+        const expectedCash = Math.round(shift.initialCash + cashTotal - cashExpenses);
+        const actualCashNum = Math.round(parseFloat(actualCash) || 0);
         const difference = actualCashNum - expectedCash;
 
         const updatedShift = await prisma.cashShift.update({
@@ -92,6 +117,6 @@ export async function POST(request) {
 
         return NextResponse.json({ shift: updatedShift });
     } catch (error) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+        return NextResponse.json({ error: (error as any).message }, { status: 500 });
     }
 }

@@ -5,6 +5,7 @@ const {
 const path = require('path');
 const fs   = require('fs');
 const crypto = require('crypto');
+const os = require('os');
 
 // Global xatolarni ushlash
 process.on('uncaughtException',    e => console.error('CRITICAL (uncaughtException):', e));
@@ -15,15 +16,15 @@ const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) { app.quit(); process.exit(0); }
 
 const { startPolling, stopPolling, syncPrinters } = require('./tray-agent');
-const { getWindowsPrinters, discoverAllPrinters }  = require('./printer');
+const { getWindowsPrinters, discoverAllPrinters, directPrintJob }  = require('./printer');
 
 // ─── Version ───────────────────────────────────────────────────────
-const CURRENT_VERSION = '2.0.0';
+const CURRENT_VERSION = '2.2.0';
 let updateAvailable = false;
 let updateUrl       = null;
 
 // ─── Local Server ──────────────────────────────────────────────────
-const LOCAL_PORT       = 3005;
+const LOCAL_PORT       = 3000;
 const LOCAL_SERVER_URL = `http://127.0.0.1:${LOCAL_PORT}`;
 let   nextProcess      = null;   // UtilityProcess instance
 let   isOfflineMode    = false;
@@ -36,23 +37,56 @@ let tray         = null;
 
 // ─── Config ────────────────────────────────────────────────────────
 const CONFIG_FILE = path.join(app.getPath('userData'), 'config_v2.json');
+const MASTER_DATA_FILE = path.join(app.getPath('userData'), 'offline_master_data.json');
+const OFFLINE_ORDERS_FILE = path.join(app.getPath('userData'), 'offline_orders.json');
 
 const DEFAULT_CONFIG = {
-    serverUrl:    'https://chaqqonpro.e-code.uz',
+    serverUrl:    'https://eviko.uz',
     pollInterval: 2500,
     autoStart:    true,
-    kioskUrl:     'https://chaqqonpro.e-code.uz/smart-pos',
+    kioskUrl:     'https://eviko.uz/eviko-pos',
+    appMode:      'hybrid', // 'hybrid' (Lokal Wi-Fi Hub) yoki 'cloud' (Sof Online)
+    localUrl:     'http://127.0.0.1:3000/eviko-pos',
 };
+
+function getLocalIpAddresses() {
+    try {
+        const interfaces = os.networkInterfaces();
+        const results = [];
+        for (const name of Object.keys(interfaces)) {
+            for (const iface of interfaces[name]) {
+                if (iface.family === 'IPv4' && !iface.internal) {
+                    results.push({ name, address: iface.address });
+                }
+            }
+        }
+        return results;
+    } catch {
+        return [];
+    }
+}
 
 function loadConfig() {
     try {
         if (fs.existsSync(CONFIG_FILE)) {
             const saved = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
-            // Eski IP yoki HTTP bo'lsa yangi domenga o'tkazish
-            if (saved.serverUrl && (saved.serverUrl.includes('89.39.94.195') || saved.serverUrl === 'http://chaqqonpro.e-code.uz')) {
+            // Eski IP yoki eski domen bo'lsa yangi eviko.uz ga o'tkazish
+            if (saved.serverUrl && (
+                saved.serverUrl.includes('89.39.94.195') ||
+                saved.serverUrl.includes('chaqqonpro.e-code.uz') ||
+                saved.serverUrl === 'http://chaqqonpro.e-code.uz'
+            )) {
                 saved.serverUrl = DEFAULT_CONFIG.serverUrl;
                 saved.kioskUrl  = DEFAULT_CONFIG.kioskUrl;
                 saveConfig(saved);
+            }
+            // Eski /smart-pos URL ni yangi /eviko-pos ga o'tkazish
+            if (saved.kioskUrl && saved.kioskUrl.includes('/smart-pos')) {
+                saved.kioskUrl = saved.kioskUrl.replace('/smart-pos', '/eviko-pos');
+                saveConfig(saved);
+            }
+            if (!saved.appMode) {
+                saved.appMode = 'hybrid';
             }
             return { ...DEFAULT_CONFIG, ...saved };
         }
@@ -87,7 +121,7 @@ function getIconPath() {
 // ─── Version Check ──────────────────────────────────────────────────
 async function checkForUpdates(serverUrl) {
     try {
-        const res = await fetch(`${serverUrl}/api/smart/app-version`, {
+        const res = await fetch(`${serverUrl}/api/eviko/app-version`, {
             signal: AbortSignal.timeout(8000),
         });
         if (!res.ok) return;
@@ -114,7 +148,7 @@ async function checkRemoteServer(serverUrl, kioskUrl) {
     for (const url of urls) {
         try {
             const controller = new AbortController();
-            const tid = setTimeout(() => controller.abort(), 6000);
+            const tid = setTimeout(() => controller.abort(), 4000);
             const res = await fetch(url, { method: 'HEAD', signal: controller.signal, cache: 'no-store' });
             clearTimeout(tid);
             // 2xx yoki redirect/auth (401/302/200) = server ishlayapti
@@ -123,7 +157,7 @@ async function checkRemoteServer(serverUrl, kioskUrl) {
             continue;
         }
     }
-    return true; // FORCE ONLINE FOR DEV
+    return false;
 }
 
 // ─── Local Next.js Server ────────────────────────────────────────────
@@ -230,12 +264,12 @@ async function syncReferenceData(remoteUrl) {
     if (_syncing || !remoteUrl) return;
     _syncing = true;
     try {
-        const res = await fetch(`${remoteUrl}/api/smart/sync-export`, { signal: AbortSignal.timeout(15000) });
+        const res = await fetch(`${remoteUrl}/api/eviko/sync-export`, { signal: AbortSignal.timeout(15000) });
         if (!res.ok) { console.warn('[SYNC] export HTTP', res.status); return; }
         const data = await res.json();
         if (!data || !data.ok || !data.tenantId) { console.warn('[SYNC] export bo\'sh'); return; }
 
-        const imp = await fetch(`${LOCAL_SERVER_URL}/api/smart/sync-import`, {
+        const imp = await fetch(`${LOCAL_SERVER_URL}/api/eviko/sync-import`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(data),
@@ -244,6 +278,41 @@ async function syncReferenceData(remoteUrl) {
         if (imp.ok) {
             const r = await imp.json().catch(() => ({}));
             console.log('[SYNC ✅] Lokal bazaga yozildi:', JSON.stringify(r.counts || {}));
+            try {
+                let masterObj = {};
+                if (fs.existsSync(MASTER_DATA_FILE)) {
+                    try { masterObj = JSON.parse(fs.readFileSync(MASTER_DATA_FILE, 'utf8')); } catch {}
+                }
+                masterObj.items = (data.products || []).map(p => ({
+                    id: p.id,
+                    name: p.name,
+                    price: Number(p.price || 0),
+                    categoryId: p.categoryId,
+                    unit: p.unit || "ta",
+                    barcode: p.barcode,
+                    inStock: p.inStock !== false,
+                    image: p.image,
+                }));
+                masterObj.categories = data.categories || [];
+                masterObj.tables = (data.tables || []).map(t => ({
+                    id: t.id,
+                    name: t.tableNumber,
+                    seats: t.capacity,
+                    status: t.status,
+                    zone: t.section || "Ichki",
+                }));
+                masterObj.staff = (data.staff || []).map(s => ({
+                    id: s.id,
+                    name: s.name,
+                    role: s.role,
+                    branch: s.branch,
+                }));
+                masterObj.printers = data.printers || [];
+                masterObj.tenant = data.tenant || null;
+                fs.writeFileSync(MASTER_DATA_FILE, JSON.stringify(masterObj, null, 2));
+            } catch (fsErr) {
+                console.warn('[SYNC master file err]', fsErr);
+            }
         } else {
             console.warn('[SYNC] import HTTP', imp.status);
         }
@@ -281,36 +350,29 @@ function createSplashWindow() {
     splashWindow.center();
 }
 
-// ─── Fallback Error Page ──────────────────────────────────────────────
-function loadFallbackErrorHtml(url) {
-    if (!mainWindow) return;
-    mainWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(`
-        <html>
-        <head><title>Aloqa xatosi</title>
-        <style>
-            body { background:#0f172a; color:#fff; font-family:sans-serif;
-                   display:flex; flex-direction:column; align-items:center;
-                   justify-content:center; height:100vh; margin:0; }
-            h1   { color:#ef4444; }
-            button { padding:12px 24px; font-size:16px; background:#3b82f6;
-                     color:#fff; border:none; border-radius:8px; cursor:pointer;
-                     margin-top:20px; }
-            button:hover { background:#2563eb; }
-        </style></head>
-        <body>
-            <h1>Xatolik yuz berdi!</h1>
-            <p>Tizimga ulanib bo'lmadi.</p>
-            <p>URL: <span style="color:#3b82f6">${url}</span></p>
-            <button onclick="window.ipcAPI.reloadApp()">Qayta yuklash</button>
-            <script>
-                setInterval(() => {
-                    fetch('${url}', { method:'HEAD', mode:'no-cors' })
-                        .then(() => window.ipcAPI.reloadApp())
-                        .catch(() => {});
-                }, 5000);
-            </script>
-        </body></html>
-    `));
+// ─── Offline / Lokal POS Loader ──────────────────────────────────────
+function loadOfflinePos() {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const cfg = loadConfig();
+    isOfflineMode = true;
+
+    // Gibrid rejimda monoblokdagi haqiqiy lokal kassa ochiladi
+    // Sof online rejimda esa bulutdagi kassa qayta yuklanadi
+    const targetUrl = cfg.appMode === 'cloud'
+        ? (cfg.kioskUrl || 'https://eviko.uz/eviko-pos')
+        : 'http://127.0.0.1:3000/eviko-pos';
+
+    activeKioskUrl = targetUrl;
+    rebuildTrayMenu();
+    console.log('[POS LOADER] Asosiy kassa yuklanmoqda:', targetUrl);
+
+    mainWindow.loadURL(targetUrl).catch(err => {
+        console.warn('[POS LOADER] Qayta urinish (2.5s):', err?.message || String(err));
+        setTimeout(() => {
+            if (!mainWindow || mainWindow.isDestroyed()) return;
+            mainWindow.loadURL(targetUrl).catch(() => {});
+        }, 2500);
+    });
 }
 
 // ─── Main Window ──────────────────────────────────────────────────────
@@ -335,25 +397,31 @@ function createMainWindow(kioskUrl) {
     mainWindow.setMenu(null);
     mainWindow.setMenuBarVisibility(false);
 
-    // Keshni VA service worker keshini tozalaymiz — yangilanish/rebrending darhol ko'rinsin
-    (async () => {
-        try {
-            await mainWindow.webContents.session.clearCache();
-            await mainWindow.webContents.session.clearStorageData({ storages: ['serviceworkers', 'cachestorage'] });
-        } catch (e) { console.warn('[CACHE CLEAR]', e?.message || e); }
-        mainWindow.loadURL(kioskUrl).catch(e => console.error('[MAIN] loadURL xato:', e));
-    })();
+    if (kioskUrl === 'offline') {
+        loadOfflinePos();
+    } else {
+        mainWindow.loadURL(kioskUrl).catch(() => loadOfflinePos());
+    }
 
     let _failRetryTimer = null;
-    mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, _validatedURL, isMainFrame) => {
+    mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
         if (!isMainFrame || errorCode === -3) return;
-        console.warn(`[FAIL LOAD] ${errorDescription} (${errorCode})`);
+        console.warn(`[FAIL LOAD] ${errorDescription} (${errorCode}) at ${validatedURL}`);
+
+        const cfg = loadConfig();
+        // Gibrid rejimda bulut javob bermasa, darhol lokal kassa (127.0.0.1:3000) ga o'tadi
+        if (cfg.appMode === 'hybrid' && validatedURL && validatedURL.includes('eviko.uz')) {
+            console.log('[FAILOVER] Bulut javob bermadi, lokal gibrid kassa ochilmoqda...');
+            mainWindow.loadURL('http://127.0.0.1:3000/eviko-pos').catch(() => {});
+            return;
+        }
+
         if (_failRetryTimer) clearTimeout(_failRetryTimer);
         _failRetryTimer = setTimeout(() => {
-            if (!mainWindow) return;
-            mainWindow.loadURL(activeKioskUrl)
-                .catch(() => loadFallbackErrorHtml(activeKioskUrl));
-        }, 6000);
+            if (!mainWindow || mainWindow.isDestroyed()) return;
+            const fallback = cfg.appMode === 'hybrid' ? 'http://127.0.0.1:3000/eviko-pos' : (cfg.kioskUrl || 'https://eviko.uz/eviko-pos');
+            mainWindow.loadURL(fallback).catch(() => {});
+        }, 3000);
     });
 
     mainWindow.webContents.on('render-process-gone', (_event, details) => {
@@ -361,11 +429,8 @@ function createMainWindow(kioskUrl) {
         console.error('[CRASH] Renderer o\'ldi:', details.reason);
         setTimeout(() => {
             if (!mainWindow) return;
-            mainWindow.webContents.session.clearCache().then(() => {
-                mainWindow.loadURL(activeKioskUrl)
-                    .catch(() => loadFallbackErrorHtml(activeKioskUrl));
-            });
-        }, 2000);
+            loadOfflinePos();
+        }, 1500);
     });
 
     mainWindow.webContents.on('before-input-event', (event, input) => {
@@ -397,6 +462,34 @@ function buildTrayMenuTemplate() {
 
     const template = [
         { label: modeLabel, enabled: false },
+        {
+            label: cfg.appMode === 'cloud' ? 'Rejim: 🌐 Sof Online (Bulut)' : 'Rejim: ⚡ Gibrid (Lokal Wi-Fi Hub)',
+            enabled: false
+        },
+        {
+            label: cfg.appMode === 'cloud' ? '⚡ Gibrid rejimga o\'tish' : '🌐 Sof Online rejimga o\'tish',
+            click: () => {
+                const newMode = cfg.appMode === 'cloud' ? 'hybrid' : 'cloud';
+                cfg.appMode = newMode;
+                cfg.kioskUrl = newMode === 'cloud' ? 'https://eviko.uz/eviko-pos' : 'http://127.0.0.1:3000/eviko-pos';
+                saveConfig(cfg);
+                if (mainWindow) mainWindow.loadURL(cfg.kioskUrl);
+                rebuildTrayMenu();
+            }
+        },
+        {
+            label: '📶 Lokal Wi-Fi IP ni ko\'rish',
+            click: () => {
+                const ips = getLocalIpAddresses();
+                const list = ips.map(i => `${i.name}: http://${i.address}:3000`).join('\n');
+                if (Notification.isSupported()) {
+                    new Notification({
+                        title: 'EVIKO POS — Wi-Fi IP Manzili',
+                        body: list || 'Lokal tarmoq topilmadi'
+                    }).show();
+                }
+            }
+        },
         { type: 'separator' },
         {
             label: 'Kassa oynasini ko\'rsatish',
@@ -491,35 +584,126 @@ ipcMain.handle('printer:discover', async ()  => await discoverAllPrinters());
 ipcMain.handle('get-version',      ()        => CURRENT_VERSION);
 ipcMain.handle('get-agent-status', ()        => 'running');
 ipcMain.handle('get-mode',         ()        => isOfflineMode ? 'offline' : 'online');
-
-// ─── Lokal print bridge ──────────────────────────────────────────────
-// Renderer (POS UI) chekni shu yerga yuboradi. Biz uni EXE ichidagi lokal Next.js
-// serverга (127.0.0.1) POST qilamiz → u Windows'da to'g'ridan-to'g'ri TCP bilan
-// LAN printerga chiqaradi. Bu bulutga (VPS) chiqmaydi → chek deyarli darhol chiqadi.
-// Lokal server tayyor bo'lmasa { fallback:true } qaytaramiz → renderer VPS'ga o'tadi.
-ipcMain.handle('local-print', async (_event, job) => {
-    if (!nextProcess) return { success: false, fallback: true, error: 'local server ishlamayapti' };
-    try {
-        const res = await fetch(`${LOCAL_SERVER_URL}/api/smart/print`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(job),
-            signal: AbortSignal.timeout(8000),
-        });
-        if (!res.ok) {
-            // 503 → server hali ko'tarilyapti, VPS'ga fallback. Boshqa xatolarда (printer
-            // o'chiq va h.k.) fallback QILMAYMIZ — VPS ham xuddi shu printerga ura olmaydi,
-            // ortiqcha urinish dublikat chek xavfini tug'diradi.
-            if (res.status === 503) return { success: false, fallback: true, error: 'local server tayyor emas' };
-            const d = await res.json().catch(() => ({}));
-            return { success: false, error: d.error || `HTTP ${res.status}` };
-        }
-        const d = await res.json().catch(() => ({}));
-        return { success: !!d.success, error: d.error };
-    } catch (e) {
-        // Ulanib bo'lmadi (server hali ko'tarilmagan) → VPS'ga fallback
-        return { success: false, fallback: true, error: e?.message || String(e) };
+ipcMain.handle('get-app-mode',     ()        => loadConfig().appMode || 'hybrid');
+ipcMain.handle('get-local-ips',    ()        => getLocalIpAddresses());
+ipcMain.handle('set-app-mode',     (_event, mode) => {
+    const cfg = loadConfig();
+    cfg.appMode = mode;
+    if (mode === 'cloud') {
+        cfg.kioskUrl = 'https://eviko.uz/eviko-pos';
+    } else {
+        cfg.kioskUrl = 'http://127.0.0.1:3000/eviko-pos';
     }
+    saveConfig(cfg);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.loadURL(cfg.kioskUrl);
+    }
+    rebuildTrayMenu();
+    return true;
+});
+ipcMain.handle('check-online',     async ()  => {
+    const cfg = loadConfig();
+    return await checkRemoteServer(cfg.serverUrl, cfg.kioskUrl);
+});
+
+// ─── Lokal print bridge (Offline va Online) ──────────────────────────
+ipcMain.handle('direct-print', async (_event, job) => {
+    return await directPrintJob(job);
+});
+
+ipcMain.handle('local-print', async (_event, job) => {
+    // 1. Agar lokal Next server ishlayotgan bo'lsa, unga jo'natib ko'ramiz
+    if (nextProcess) {
+        try {
+            const res = await fetch(`${LOCAL_SERVER_URL}/api/eviko/print`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(job),
+                signal: AbortSignal.timeout(3500),
+            });
+            if (res.ok) {
+                const d = await res.json().catch(() => ({}));
+                return { success: !!d.success, error: d.error };
+            }
+        } catch (_) {}
+    }
+
+    // 2. To'g'ridan-to'g'ri printer.js orqali TCP (LAN) yoki USB Spooler ga chop etish (100% offline)
+    try {
+        const result = await directPrintJob(job);
+        if (result && result.success) {
+            return { success: true };
+        }
+        return { success: false, fallback: true, error: result.error };
+    } catch (err) {
+        return { success: false, fallback: true, error: err?.message || String(err) };
+    }
+});
+
+ipcMain.handle('sync-master-data', (_event, data) => {
+    try {
+        let current = {};
+        if (fs.existsSync(MASTER_DATA_FILE)) {
+            try { current = JSON.parse(fs.readFileSync(MASTER_DATA_FILE, 'utf8')); } catch {}
+        }
+        const merged = { ...current, ...data };
+        fs.writeFileSync(MASTER_DATA_FILE, JSON.stringify(merged, null, 2));
+        return true;
+    } catch (e) {
+        console.warn('[SYNC MASTER ERR]', e);
+        return false;
+    }
+});
+
+ipcMain.handle('get-offline-data', () => {
+    try {
+        if (fs.existsSync(MASTER_DATA_FILE)) {
+            return JSON.parse(fs.readFileSync(MASTER_DATA_FILE, 'utf8'));
+        }
+    } catch (e) {}
+    return null;
+});
+
+ipcMain.handle('save-offline-order', (_event, order) => {
+    try {
+        let orders = [];
+        if (fs.existsSync(OFFLINE_ORDERS_FILE)) {
+            try { orders = JSON.parse(fs.readFileSync(OFFLINE_ORDERS_FILE, 'utf8')); } catch {}
+        }
+        orders.push(order);
+        fs.writeFileSync(OFFLINE_ORDERS_FILE, JSON.stringify(orders, null, 2));
+        return true;
+    } catch (e) {
+        console.warn('[SAVE ORDER ERR]', e);
+        return false;
+    }
+});
+
+ipcMain.handle('get-offline-orders', () => {
+    try {
+        if (fs.existsSync(OFFLINE_ORDERS_FILE)) {
+            return JSON.parse(fs.readFileSync(OFFLINE_ORDERS_FILE, 'utf8')) || [];
+        }
+    } catch (e) {}
+    return [];
+});
+
+ipcMain.handle('clear-offline-orders', () => {
+    try {
+        fs.writeFileSync(OFFLINE_ORDERS_FILE, JSON.stringify([]));
+        return true;
+    } catch (e) {
+        return false;
+    }
+});
+
+ipcMain.on('switch-to-online', () => {
+    if (!mainWindow) return;
+    const cfg = loadConfig();
+    isOfflineMode = false;
+    activeKioskUrl = cfg.kioskUrl;
+    rebuildTrayMenu();
+    mainWindow.loadURL(cfg.kioskUrl).catch(() => loadOfflinePos());
 });
 
 ipcMain.handle('save-config', (event, cfg) => {
@@ -528,8 +712,9 @@ ipcMain.handle('save-config', (event, cfg) => {
     stopPolling();
     startPolling(isOfflineMode ? { ...cfg, serverUrl: LOCAL_SERVER_URL } : cfg);
     if (mainWindow) {
-        const url = isOfflineMode ? activeKioskUrl : cfg.kioskUrl;
-        mainWindow.loadURL(url).catch(() => loadFallbackErrorHtml(url));
+        const url = isOfflineMode ? 'offline' : cfg.kioskUrl;
+        if (url === 'offline') loadOfflinePos();
+        else mainWindow.loadURL(url).catch(() => loadOfflinePos());
     }
     return true;
 });
@@ -540,17 +725,17 @@ ipcMain.on('toggle-fullscreen',()     => mainWindow?.setKiosk(!mainWindow.isKios
 
 ipcMain.on('client-error', (event, errorInfo) => {
     console.error('[CLIENT ERROR]:', errorInfo);
-    if (mainWindow && typeof errorInfo === 'string' && errorInfo.includes('Minified React error')) {
-        mainWindow.webContents.session.clearCache().then(() => mainWindow.reload());
-    }
 });
 
 ipcMain.on('reload-app', () => {
     if (!mainWindow) return;
-    const url = activeKioskUrl || loadConfig().kioskUrl;
-    mainWindow.webContents.session.clearCache().then(() => {
-        mainWindow.loadURL(url).catch(() => loadFallbackErrorHtml(url));
-    });
+    const cfg = loadConfig();
+    const url = activeKioskUrl || cfg.kioskUrl;
+    if (url === 'offline') {
+        loadOfflinePos();
+    } else {
+        mainWindow.loadURL(url).catch(() => loadOfflinePos());
+    }
 });
 
 // ─── App Ready ───────────────────────────────────────────────────────
@@ -561,90 +746,88 @@ app.whenReady().then(async () => {
     createTray();
 
     const isHidden = process.argv.includes('--hidden');
+    if (process.argv.includes('--cloud') || process.argv.includes('--online')) {
+        config.appMode = 'cloud';
+        config.kioskUrl = 'https://eviko.uz/eviko-pos';
+        saveConfig(config);
+    } else if (process.argv.includes('--hybrid')) {
+        config.appMode = 'hybrid';
+        config.kioskUrl = 'http://127.0.0.1:3000/eviko-pos';
+        saveConfig(config);
+    }
 
     if (!isHidden) {
         createSplashWindow();
-        await new Promise(r => setTimeout(r, 700)); // splash render bo'lsin
+        await new Promise(r => setTimeout(r, 600));
 
         updateSplash('Serverga ulanilmoqda...', 'Tarmoq tekshirilmoqda...');
 
         const remoteOnline = await checkRemoteServer(config.serverUrl, config.kioskUrl);
 
+        const isCloudMode = config.appMode === 'cloud';
         let kioskUrl;
         let pollingCfg = { ...config };
 
-        if (remoteOnline) {
-            isOfflineMode = false;
-            kioskUrl      = config.kioskUrl;
-            updateSplash('Online rejim faollashtirildi', `Online • v${CURRENT_VERSION}`);
-            console.log('[STARTUP] Online rejim:', kioskUrl);
-
-            // Lokal serverni FONDA ishga tushiramiz (offline tayyorlik) + VPS→lokal sync.
-            // Kiosk'ni kutdirmaymiz — fonda bo'ladi.
-            startLocalNextServer()
-                .then(() => new Promise(r => setTimeout(r, 3000)))
-                .then(() => syncReferenceData(config.serverUrl))
-                .catch(e => console.error('[STARTUP] fon lokal server/sync xato:', e?.message || e));
-            // Har 5 daqiqada qayta sinxronlash (faqat online bo'lganda)
-            setInterval(() => { if (!isOfflineMode) syncReferenceData(loadConfig().serverUrl); }, 5 * 60 * 1000);
+        if (isCloudMode) {
+            kioskUrl = config.kioskUrl || 'https://eviko.uz/eviko-pos';
+            isOfflineMode = !remoteOnline;
+            updateSplash(
+                remoteOnline ? 'Bulut serveriga ulanilmoqda...' : 'Bulut kassa yuklanmoqda...',
+                remoteOnline ? `Online (Bulut) • v${CURRENT_VERSION}` : `Offline • v${CURRENT_VERSION}`
+            );
+            console.log('[STARTUP] Sof Online rejim (Bulut):', kioskUrl);
         } else {
-            isOfflineMode = true;
-            updateSplash('Offline rejim — lokal server yuklanmoqda...', `Offline • v${CURRENT_VERSION}`);
-            console.log('[STARTUP] Server topilmadi, offline rejim boshlanmoqda...');
-
-            let localUrl = LOCAL_SERVER_URL;
-            try {
-                localUrl = await startLocalNextServer();
-                // Server to'liq tayyor bo'lishi uchun biroz kutish
-                await new Promise(r => setTimeout(r, 2500));
-            } catch (err) {
-                console.error('[STARTUP] Lokal server xatosi:', err);
-            }
-
-            kioskUrl  = `${localUrl}/smart-pos`;
-            pollingCfg = { ...config, serverUrl: localUrl };
-            updateSplash('Offline rejim tayyor!', `Offline • v${CURRENT_VERSION}`);
+            // Gibrid rejim — doimo to'liq monoblok lokal kassa (Wi-Fi Hub)
+            kioskUrl = 'http://127.0.0.1:3000/eviko-pos';
+            isOfflineMode = !remoteOnline;
+            updateSplash(
+                'Gibrid Kassa Hub ishga tushirilmoqda...',
+                remoteOnline ? `Gibrid (Online) • v${CURRENT_VERSION}` : `Gibrid (Lokal Wi-Fi) • v${CURRENT_VERSION}`
+            );
+            console.log('[STARTUP] Gibrid rejim (Lokal Hub):', kioskUrl);
         }
 
         activeKioskUrl = kioskUrl;
         rebuildTrayMenu();
         await new Promise(r => setTimeout(r, 600));
         createMainWindow(kioskUrl);
-        startPolling(pollingCfg);
+        if (remoteOnline) {
+            startPolling(pollingCfg);
+        }
     } else {
         // --hidden rejimda faqat polling
         const remoteOnline = await checkRemoteServer(config.serverUrl, config.kioskUrl);
-        if (!remoteOnline) {
-            try { await startLocalNextServer(); } catch (_) {}
-            isOfflineMode  = true;
-            activeKioskUrl = `${LOCAL_SERVER_URL}/smart-pos`;
-        } else {
-            activeKioskUrl = config.kioskUrl;
-        }
+        activeKioskUrl = config.appMode === 'cloud' ? config.kioskUrl : 'http://127.0.0.1:3000/eviko-pos';
         startPolling(isOfflineMode ? { ...config, serverUrl: LOCAL_SERVER_URL } : config);
     }
+
+    // Offline tayyorlik: VPS dan ma'lumotlarni lokal pos.db va diskka avto-sinxronizatsiya
+    setTimeout(() => syncReferenceData(config.serverUrl), 10_000);
+    setInterval(() => {
+        const cfg = loadConfig();
+        if (!isOfflineMode) syncReferenceData(cfg.serverUrl);
+    }, 5 * 60 * 1000);
 
     // Yangilanish tekshirish (faqat online rejimda ma'noli)
     setTimeout(() => checkForUpdates(config.serverUrl), 30_000);
     setInterval(() => checkForUpdates(loadConfig().serverUrl), 6 * 60 * 60 * 1000);
 
-    // Offline rejimda har 60s da remote server qaytib kelganini tekshirish
-    if (isOfflineMode) {
-        const reconnectChecker = setInterval(async () => {
-            const cfg      = loadConfig();
-            const isBack   = await checkRemoteServer(cfg.serverUrl, cfg.kioskUrl);
-            if (isBack) {
-                clearInterval(reconnectChecker);
-                if (Notification.isSupported()) {
-                    new Notification({
-                        title: 'EVIKO POS — Internet qaytdi!',
-                        body:  'Online rejimga o\'tish uchun dasturni qayta ishga tushiring.',
-                    }).show();
-                }
-                rebuildTrayMenu();
+    // Har 10 soniyada tarmoqni tekshirib kassa oynasiga xabar berish
+    setInterval(async () => {
+        const cfg    = loadConfig();
+        const isBack = await checkRemoteServer(cfg.serverUrl, cfg.kioskUrl);
+        if (isBack !== !isOfflineMode) {
+            isOfflineMode = !isBack;
+            rebuildTrayMenu();
+            if (mainWindow && !mainWindow.isDestroyed()) {
+                mainWindow.webContents.send('network-status-changed', isBack);
             }
-        }, 60_000);
-    }
+            if (isBack) {
+                // Internet qaytishi bilan ma'lumotlarni yangilab qo'yamiz
+                syncReferenceData(cfg.serverUrl);
+            }
+        }
+    }, 10_000);
 });
 
 app.on('window-all-closed', _e => _e.preventDefault()); // tray orqali ishlashda davom etish

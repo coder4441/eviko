@@ -23,6 +23,11 @@ export interface AgentTenant {
     plan: string;
     status: string;
     createdAt: string;
+    expiresAt?: string | null;
+    address?: string | null;
+    isTrial?: boolean;
+    balance?: number;
+    settings?: any;
 }
 
 interface AgentStore {
@@ -34,6 +39,7 @@ interface AgentStore {
     fetchTenants: (agentCode: string) => Promise<void>;
     addLead: (lead: Omit<PotentialClient, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
     updateLeadStatus: (id: string, status: string, notes?: string) => Promise<void>;
+    deleteLead: (id: string) => Promise<void>;
 }
 
 export const useAgentStore = create<AgentStore>((set) => ({
@@ -102,6 +108,24 @@ export const useAgentStore = create<AgentStore>((set) => ({
             const updatedLead = await res.json();
             set((state) => ({
                 leads: state.leads.map(lead => lead.id === id ? updatedLead : lead)
+            }));
+        } catch (error: any) {
+            set({ error: error.message });
+            throw error;
+        } finally {
+            set({ isLoading: false });
+        }
+    },
+
+    deleteLead: async (id) => {
+        set({ isLoading: true, error: null });
+        try {
+            const res = await fetch(`/api/agent/leads/${id}`, {
+                method: 'DELETE'
+            });
+            if (!res.ok) throw new Error("Leadni o'chirishda xatolik");
+            set((state) => ({
+                leads: state.leads.filter(lead => lead.id !== id)
             }));
         } catch (error: any) {
             set({ error: error.message });

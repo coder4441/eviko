@@ -2,8 +2,14 @@
 
 import { useState, useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
-import { Plus, Search, Pencil, Trash2, X, CheckCircle, AlertCircle, FileSpreadsheet, ChevronRight, ChevronsUpDown, List, RotateCw, Image as ImageIcon, Layers, Check } from "lucide-react";
-import { useStore, NomenklaturaTaom } from "@/lib/store";
+import { 
+    Plus, Search, Pencil, Trash2, X, CheckCircle, AlertCircle, FileSpreadsheet, 
+    ChevronRight, ChevronsUpDown, List, RotateCw, Image as ImageIcon, Layers, Check,
+    UtensilsCrossed, Package, Coins, Barcode, Calculator, ChefHat, Printer, Scale,
+    ArrowUpDown, Tag, Sparkles, FolderOpen, Power, SlidersHorizontal, Warehouse,
+    Soup, Flame, Scissors
+} from "lucide-react";
+import { useStore, NomenklaturaTaom, RecipeIngredient } from "@/lib/store";
 import { formatCurrency } from "@/lib/mockData";
 import { useLang } from "@/lib/LangContext";
 
@@ -24,7 +30,7 @@ export default function TaomlarPage() {
     const { addNomenklaturaTaom, updateNomenklaturaTaom, deleteNomenklaturaTaom } = useStore();
     const [dbItems, setDbItems] = useState<any[]>([]);
     const [dbCategories, setDbCategories] = useState<{ id: string; name: string }[]>([]);
-    const [dbXomashyo, setDbXomashyo] = useState<{ id: string; name: string; unit: string; price: number }[]>([]);
+    const [dbXomashyo, setDbXomashyo] = useState<{ id: string; name: string; unit: string; price: number; type?: string }[]>([]);
     const [dbLoading, setDbLoading] = useState(true);
 
     const loadFromDB = async () => {
@@ -34,9 +40,18 @@ export default function TaomlarPage() {
             setDbItems(data.items ?? []);
             setDbCategories(data.categories ?? []);
             
-            const ingRes = await fetch("/api/eviko/xomashyo");
+            // Fetch both xomashyo and polfabrikat
+            const [ingRes, polfRes] = await Promise.all([
+                fetch("/api/eviko/xomashyo"),
+                fetch("/api/eviko/xomashyo?type=polfabrikat")
+            ]);
             const ingData = await ingRes.json();
-            setDbXomashyo(Array.isArray(ingData) ? ingData : []);
+            const polfData = await polfRes.json();
+            const allIngredients = [
+                ...(Array.isArray(ingData) ? ingData.map((x: any) => ({ ...x, type: x.type || "xomashyo" })) : []),
+                ...(Array.isArray(polfData) ? polfData.map((x: any) => ({ ...x, type: "polfabrikat" })) : [])
+            ];
+            setDbXomashyo(allIngredients);
         } catch {}
         setDbLoading(false);
     };
@@ -57,7 +72,17 @@ export default function TaomlarPage() {
     // Modal state
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [isRecipeModalOpen, setIsRecipeModalOpen] = useState(false);
-    const [recipeForm, setRecipeForm] = useState({ ombor: "", turi: "xomashyo", xomashyoId: "", amount: "" });
+    const [recipeForm, setRecipeForm] = useState({ 
+        ombor: "main", 
+        turi: "xomashyo",       // xomashyo | polfabrikat
+        ingredientType: "xomashyo",  // actual saved type
+        xomashyoId: "", 
+        brutto: "", 
+        lossPercent: "0", 
+        netto: "",
+        cookingLossPercent: "0",
+        vixod: ""
+    });
     const [isNewMenuModalOpen, setIsNewMenuModalOpen] = useState(false);
     const [newMenuName, setNewMenuName] = useState("");
     const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
@@ -76,40 +101,125 @@ export default function TaomlarPage() {
     const [modifierItemSearch, setModifierItemSearch] = useState("");
 
     const [editingItem, setEditingItem] = useState<NomenklaturaTaom | null>(null);
-    const [formData, setFormData] = useState<Partial<NomenklaturaTaom> & { modifiers?: ModifierGroup[]; warehouse?: string }>({
+    const [formData, setFormData] = useState<Partial<NomenklaturaTaom> & { modifiers?: ModifierGroup[]; warehouse?: string; isBatchCooked?: boolean; barcode?: string }>({
         name: "", categoryId: "", price: 0, cost: 0,
         type: "taom", sortOrder: "", stock: 0, unit: "", printer: "", printers: "",
-        inStock: true, hasBarcode: false, autoCalculate: true, isSetMenu: false, image: null, recipes: [], modifiers: [],
+        inStock: true, hasBarcode: false, barcode: "", autoCalculate: true, isSetMenu: false, isBatchCooked: false, image: null, recipes: [], modifiers: [],
         warehouse: ""
     });
 
-    // Filter — over DB items
+    // Image compression helper (resizes to max 400x400 JPEG 0.8 quality to prevent DB bloat)
+    const compressImage = (file: File): Promise<string> => {
+        return new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.readAsDataURL(file);
+            reader.onload = (e) => {
+                const img = new Image();
+                img.src = e.target?.result as string;
+                img.onload = () => {
+                    const maxDim = 400;
+                    let width = img.width;
+                    let height = img.height;
+                    if (width > maxDim || height > maxDim) {
+                        if (width > height) {
+                            height = Math.round((height * maxDim) / width);
+                            width = maxDim;
+                        } else {
+                            width = Math.round((width * maxDim) / height);
+                            height = maxDim;
+                        }
+                    }
+                    const canvas = document.createElement("canvas");
+                    canvas.width = width;
+                    canvas.height = height;
+                    const ctx = canvas.getContext("2d");
+                    if (ctx) {
+                        ctx.drawImage(img, 0, 0, width, height);
+                        resolve(canvas.toDataURL("image/jpeg", 0.8));
+                    } else {
+                        resolve(e.target?.result as string);
+                    }
+                };
+                img.onerror = () => resolve(e.target?.result as string);
+            };
+            reader.onerror = () => resolve("");
+        });
+    };
+
+    // Filter — over DB items (search by name OR barcode)
     const filteredTaomlar = useMemo(() => dbItems.filter(t => {
-        const matchesSearch = t.name.toLowerCase().includes(searchQuery.toLowerCase());
+        const q = searchQuery.toLowerCase().trim();
+        const matchesSearch = !q || t.name.toLowerCase().includes(q) || (t.barcode && String(t.barcode).toLowerCase().includes(q));
         const matchesCat = selectedCategory ? (dbCategories.find(c => c.id === selectedCategory)?.name === dbCategories.find(c => c.id === t.categoryId)?.name) : true;
         return matchesSearch && matchesCat;
     }), [dbItems, dbCategories, searchQuery, selectedCategory]);
 
-    // Auto-calculate cost
-    // Whenever recipes change, if autoCalculate is true, update cost
-    const updateCalculatedCost = (recipes: { xomashyoId: string, amount: number }[], shouldCalc: boolean) => {
+    // Auto-calculate cost based on Brutto (warehouse consumption)
+    const updateCalculatedCost = (recipes: RecipeIngredient[], shouldCalc: boolean) => {
         if (!shouldCalc) return;
         const newCost = recipes.reduce((sum, r) => {
             const xItem = dbXomashyo.find(x => x.id === r.xomashyoId);
-            return sum + ((xItem?.price || 0) * r.amount);
+            const rawQty = r.brutto ?? r.amount ?? 0;
+            return sum + ((xItem?.price || 0) * rawQty);
         }, 0);
-        setFormData(prev => ({ ...prev, cost: newCost }));
+        setFormData(prev => ({ ...prev, cost: Math.round(newCost) }));
+    };
+
+    // Culinary math helpers: Bidirectional Brutto / Chiqit % / Netto
+    const handleBruttoChange = (valStr: string) => {
+        const bruttoNum = parseFloat(valStr);
+        const loss = parseFloat(recipeForm.lossPercent) || 0;
+        const computedNetto = (!isNaN(bruttoNum) && bruttoNum >= 0)
+            ? (bruttoNum * (1 - loss / 100)).toFixed(3).replace(/\.?0+$/, '')
+            : "";
+        setRecipeForm(prev => ({
+            ...prev,
+            brutto: valStr,
+            netto: computedNetto
+        }));
+    };
+
+    const handleLossPercentChange = (valStr: string) => {
+        const lossNum = parseFloat(valStr) || 0;
+        const bruttoNum = parseFloat(recipeForm.brutto);
+        const computedNetto = (!isNaN(bruttoNum) && bruttoNum >= 0)
+            ? (bruttoNum * (1 - lossNum / 100)).toFixed(3).replace(/\.?0+$/, '')
+            : "";
+        setRecipeForm(prev => ({
+            ...prev,
+            lossPercent: valStr,
+            netto: computedNetto
+        }));
+    };
+
+    const handleNettoChange = (valStr: string) => {
+        const nettoNum = parseFloat(valStr);
+        const loss = parseFloat(recipeForm.lossPercent) || 0;
+        const computedBrutto = (!isNaN(nettoNum) && nettoNum >= 0 && loss < 100)
+            ? (nettoNum / (1 - loss / 100)).toFixed(3).replace(/\.?0+$/, '')
+            : "";
+        setRecipeForm(prev => ({
+            ...prev,
+            netto: valStr,
+            brutto: computedBrutto
+        }));
     };
 
     const handleOpenModal = (item?: NomenklaturaTaom) => {
         if (item) {
+            const hasBc = Boolean(item.hasBarcode || (item as any).barcode);
+            const bcStr = (item as any).barcode || "";
             setEditingItem(item);
             setFormData({
                 name: item.name, categoryId: item.categoryId, price: item.price, cost: item.cost,
                 type: item.type || "taom", sortOrder: item.sortOrder || "", stock: item.stock || 0,
                 unit: item.unit || "", printer: (item as any).printerIp || item.printer || "", printers: item.printers || "",
-                inStock: item.inStock ?? true, hasBarcode: item.hasBarcode ?? false,
-                autoCalculate: item.autoCalculate ?? true, isSetMenu: item.isSetMenu ?? false, image: item.image || null,
+                inStock: item.inStock ?? true,
+                hasBarcode: hasBc,
+                barcode: bcStr,
+                autoCalculate: item.autoCalculate ?? true, isSetMenu: item.isSetMenu ?? false,
+                isBatchCooked: item.isBatchCooked ?? ((item as any).sku === "batch_cooked"),
+                image: item.image || null,
                 recipes: item.recipes || [],
                 modifiers: (item as any).modifiers || [],
                 warehouse: (item as any).warehouse || "",
@@ -120,7 +230,8 @@ export default function TaomlarPage() {
             setFormData({
                 name: "", categoryId: "", price: 0, cost: 0,
                 type: "taom", sortOrder: "", stock: 0, unit: "", printer: "", printers: "",
-                inStock: true, hasBarcode: false, autoCalculate: true, isSetMenu: false, image: null,
+                inStock: true, hasBarcode: false, barcode: "", autoCalculate: true, isSetMenu: false,
+                isBatchCooked: false, image: null,
                 recipes: [], modifiers: [],
                 warehouse: ""
             });
@@ -190,6 +301,7 @@ export default function TaomlarPage() {
             hasBarcode: formData.hasBarcode,
             autoCalculate: formData.autoCalculate,
             isSetMenu: formData.isSetMenu,
+            isBatchCooked: formData.isBatchCooked ?? false,
             image: formData.image,
             recipes: formData.recipes || []
         };
@@ -212,8 +324,10 @@ export default function TaomlarPage() {
                     image: taomData.image || null,
                     printerIp: (formData as any).printerIp || formData.printer || null,
                     isSetMenu: taomData.isSetMenu || false,
+                    isBatchCooked: formData.isBatchCooked ?? false,
                     inStock: formData.inStock ?? true,
                     hasBarcode: formData.hasBarcode ?? false,
+                    barcode: (formData.hasBarcode && formData.barcode) ? formData.barcode.trim() : null,
                     autoCalculate: formData.autoCalculate ?? true,
                     modifiers: formData.modifiers || [],
                     recipes: formData.recipes || []
@@ -264,6 +378,7 @@ export default function TaomlarPage() {
                     isSetMenu: item.isSetMenu || false,
                     inStock: newStatus,
                     hasBarcode: item.hasBarcode ?? false,
+                    barcode: item.barcode || null,
                     autoCalculate: item.autoCalculate ?? true,
                     modifiers: item.modifiers || []
                 }),
@@ -449,7 +564,16 @@ export default function TaomlarPage() {
                                             )}
                                         </div>
                                     </td>
-                                    <td className="px-3 py-2.5 font-bold text-sm max-w-[150px] truncate">{item.name}</td>
+                                    <td className="px-3 py-2.5 font-bold text-sm max-w-[170px]">
+                                        <div className="truncate">{item.name}</div>
+                                        {item.barcode && (
+                                            <div className="mt-0.5">
+                                                <span className="inline-flex items-center gap-1 text-[10px] font-mono font-medium text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
+                                                    📟 {item.barcode}
+                                                </span>
+                                            </div>
+                                        )}
+                                    </td>
                                     <td className="px-3 py-2.5 text-slate-500">{item.type === "mahsulot" ? "Mahsulot" : "Taomlar"}</td>
                                     <td className="px-3 py-2.5 text-center font-semibold text-slate-500">{item.unit || "np"}</td>
                                     <td className="px-3 py-2.5 text-right text-slate-500">{formatCurrency(item.cost).replace("so'm", "UZS")}</td>
@@ -501,395 +625,707 @@ export default function TaomlarPage() {
                 )}
             </div>
 
-            {/* Full Screen Modal matched with the User's Screenshot */}
+            {/* Single Screen Modal: Add / Edit Dish (Premium SaaS UI) */}
             {isModalOpen && createPortal(
-                <div className="fixed inset-0 z-[100] bg-slate-100 animate-fade-in flex flex-col">
-                    {/* Modal Header */}
-                    <div className="bg-white px-6 py-4 border-b border-slate-200 flex items-center justify-between shrink-0 shadow-sm">
-                        <div className="flex items-center gap-3">
-                            <div className="w-1.5 h-6 bg-blue-600 rounded-full" />
-                            <h2 className="text-xl font-black text-slate-900">{editingItem ? t('common.edit') + ' ' + t('nav.nom_dishes') : t('common.add') + ' ' + t('nav.nom_dishes')}</h2>
+                <div className="fixed inset-0 z-[100] bg-slate-950/70 backdrop-blur-xs flex flex-col justify-center items-center p-2 sm:p-4 md:p-6 animate-fade-in">
+                    <div className="bg-slate-50/95 w-full max-w-6xl max-h-[94vh] rounded-3xl shadow-2xl border border-slate-200/80 flex flex-col overflow-hidden">
+                        {/* Modal Header */}
+                        <div className="bg-white px-6 py-3.5 border-b border-slate-200/80 flex items-center justify-between shrink-0">
+                            <div className="flex items-center gap-3">
+                                <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white shadow-md shadow-blue-500/20">
+                                    <UtensilsCrossed size={20} />
+                                </div>
+                                <div>
+                                    <div className="flex items-center gap-2">
+                                        <h2 className="text-base font-black text-slate-900 tracking-tight">
+                                            {editingItem ? t('common.edit') + ' ' + t('nav.nom_dishes') : t('common.add') + ' ' + t('nav.nom_dishes')}
+                                        </h2>
+                                        <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-bold border ${formData.type === "taom" ? "bg-blue-50 text-blue-700 border-blue-200" : "bg-emerald-50 text-emerald-700 border-emerald-200"}`}>
+                                            {formData.type === "taom" ? "🍲 Taom" : "📦 Mahsulot"}
+                                        </span>
+                                    </div>
+                                    <p className="text-[11px] text-slate-500 font-medium">Barcha parametrlar va retseptlar bitta ekranda</p>
+                                </div>
+                            </div>
+                            <button 
+                                type="button" 
+                                onClick={() => setIsModalOpen(false)} 
+                                className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 flex items-center justify-center transition border border-slate-200/60"
+                            >
+                                <X size={18} strokeWidth={2.5} />
+                            </button>
                         </div>
-                        <button type="button" onClick={() => setIsModalOpen(false)} className="text-slate-700 hover:text-slate-900 hover:bg-slate-200 p-2 rounded-xl transition font-bold">
-                            <X size={24} />
-                        </button>
-                    </div>
 
-                    <form onSubmit={handleSave} className="flex-1 overflow-y-auto px-6 py-6 bg-slate-50/50">
-                        <div className="max-w-3xl mx-auto flex flex-col gap-6 pb-20">
+                        {/* Modal Body: Balanced 2-column Layout */}
+                        <form onSubmit={handleSave} className="flex-1 flex flex-col justify-between overflow-hidden">
+                            <div className="flex-1 overflow-y-auto p-4 md:p-5">
+                                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
 
-                            {/* Main Info Block */}
-                            <div className="space-y-6">
-                                <div className="bg-white rounded-2xl p-8 border border-slate-200 shadow-sm space-y-8">
-                                    
-                                    <div className="flex flex-col sm:flex-row gap-8">
-                                        {/* Image upload box - 3x4 format */}
-                                        <div className="shrink-0">
-                                            <label className="block text-sm font-bold text-slate-700 mb-2">Rasm (3x4)</label>
-                                            <div
-                                                className={`relative w-36 h-48 border-2 border-dashed rounded-2xl flex flex-col items-center justify-center cursor-pointer transition-all overflow-hidden group
-                                                    ${formData.image ? "border-blue-400 bg-blue-50" : "border-slate-300 bg-slate-50 hover:border-blue-400 hover:bg-blue-50"}`}
-                                                onDragOver={(e) => { e.preventDefault(); e.currentTarget.classList.add("border-blue-500", "bg-blue-100"); }}
-                                                onDragLeave={(e) => { e.currentTarget.classList.remove("border-blue-500", "bg-blue-100"); }}
-                                                onDrop={(e) => {
-                                                    e.preventDefault();
-                                                    e.currentTarget.classList.remove("border-blue-500", "bg-blue-100");
-                                                    
-                                                    // 1. Kompyuterdan lokal fayl tortilganda
-                                                    const file = e.dataTransfer.files?.[0];
-                                                    if (file && file.type.startsWith("image/")) {
-                                                        const reader = new FileReader();
-                                                        reader.onloadend = () => setFormData({ ...formData, image: reader.result as string });
-                                                        reader.readAsDataURL(file);
-                                                        return;
-                                                    }
-                                                    
-                                                    // 2. Brauzerdan (boshqa tabdan/sahifadan) rasm tortib kelinganda
-                                                    const html = e.dataTransfer.getData("text/html");
-                                                    if (html) {
-                                                        const srcMatch = html.match(/src=["'](.*?)["']/);
-                                                        if (srcMatch && srcMatch[1]) {
-                                                            setFormData({ ...formData, image: srcMatch[1] });
-                                                            return;
-                                                        }
-                                                    }
-                                                    
-                                                    const uri = e.dataTransfer.getData("text/uri-list");
-                                                    if (uri && (uri.startsWith("http") || uri.startsWith("data:image/"))) {
-                                                        setFormData({ ...formData, image: uri });
-                                                        return;
-                                                    }
-                                                    
-                                                    const text = e.dataTransfer.getData("text/plain");
-                                                    if (text && (text.startsWith("http") || text.startsWith("data:image/"))) {
-                                                        setFormData({ ...formData, image: text });
-                                                    }
-                                                }}
-                                                onClick={() => fileInputRef.current?.click()}
-                                            >
-                                                {formData.image ? (
-                                                    <>
-                                                        <img src={formData.image} alt="taom rasmi" className="absolute inset-0 w-full h-full object-cover" />
-                                                        <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex flex-col items-center justify-center gap-2">
-                                                            <ImageIcon size={24} className="text-white" />
-                                                            <span className="text-white text-xs font-bold text-center px-2">O'zgartirish</span>
-                                                        </div>
-                                                        <button
-                                                            type="button"
-                                                            onClick={(e) => { e.stopPropagation(); setFormData({ ...formData, image: null }); }}
-                                                            className="absolute top-2 right-2 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center hover:bg-red-600 shadow z-10"
-                                                        >
-                                                            <X size={12} />
-                                                        </button>
-                                                    </>
-                                                ) : (
-                                                    <div className="flex flex-col items-center gap-2 pointer-events-none text-slate-400 px-4 text-center">
-                                                        <ImageIcon size={32} className="text-slate-300" />
-                                                        <p className="text-xs font-bold text-slate-500">Rasm yuklash</p>
-                                                        <p className="text-[10px] text-slate-400">PNG, JPG</p>
-                                                    </div>
-                                                )}
-                                            </div>
-                                            <input
-                                                ref={fileInputRef}
-                                                type="file"
-                                                accept="image/*"
-                                                className="hidden"
-                                                onChange={(e) => {
-                                                    const file = e.target.files?.[0];
-                                                    if (file) {
-                                                        const reader = new FileReader();
-                                                        reader.onloadend = () => setFormData({ ...formData, image: reader.result as string });
-                                                        reader.readAsDataURL(file);
-                                                    }
-                                                }}
-                                            />
-                                        </div>
-
-                                        <div className="flex-1 flex flex-col justify-between space-y-4">
-                                            <div>
-                                                <label className="block text-sm font-black text-slate-900 mb-1.5">Nomi <span className="text-red-600">*</span></label>
-                                                <input type="text" placeholder="Nomni kiriting" value={formData.name} onChange={e => setFormData({ ...formData, name: e.target.value })} required className="w-full border border-slate-300 rounded-xl px-4 py-3 text-sm outline-none focus:border-blue-600 transition placeholder:text-slate-400 font-bold text-slate-900 shadow-sm" />
-                                            </div>
-                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                                <div>
-                                                    <label className="block text-sm font-black text-slate-900 mb-1.5">Menyu</label>
-                                                    <select 
-                                                        value={formData.categoryId} 
-                                                        onChange={e => {
-                                                            if (e.target.value === "ADD_NEW") {
-                                                                setIsNewMenuModalOpen(true);
-                                                            } else {
-                                                                setFormData({ ...formData, categoryId: e.target.value });
+                                    {/* Left Column: Asosiy Ma'lumotlar & Narxlar (7 cols) */}
+                                    <div className="lg:col-span-7 flex flex-col justify-between">
+                                        <div className="bg-white rounded-2xl p-4.5 border border-slate-200/90 shadow-xs space-y-4">
+                                            
+                                            {/* Photo + Core Inputs */}
+                                            <div className="flex flex-col sm:flex-row gap-4">
+                                                {/* Image upload box - 3x4 format */}
+                                                <div className="shrink-0 flex flex-col">
+                                                    <label className="text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
+                                                        <ImageIcon size={13} className="text-blue-600" /> Rasm (3x4)
+                                                    </label>
+                                                    <div
+                                                        className={`relative w-32 h-44 border-2 border-dashed rounded-2xl flex flex-col items-center justify-center cursor-pointer transition-all overflow-hidden group shadow-2xs
+                                                            ${formData.image ? "border-blue-400 bg-blue-50" : "border-slate-300 bg-gradient-to-b from-slate-50 to-slate-100/70 hover:border-blue-500 hover:from-blue-50/40 hover:to-indigo-50/40"}`}
+                                                        onDragOver={(e) => { e.preventDefault(); e.currentTarget.classList.add("border-blue-500", "bg-blue-100"); }}
+                                                        onDragLeave={(e) => { e.currentTarget.classList.remove("border-blue-500", "bg-blue-100"); }}
+                                                        onDrop={(e) => {
+                                                            e.preventDefault();
+                                                            e.currentTarget.classList.remove("border-blue-500", "bg-blue-100");
+                                                            
+                                                            const file = e.dataTransfer.files?.[0];
+                                                            if (file && file.type.startsWith("image/")) {
+                                                                compressImage(file).then(compressed => {
+                                                                    if (compressed) setFormData(prev => ({ ...prev, image: compressed }));
+                                                                });
+                                                                return;
                                                             }
-                                                        }} 
-                                                        className="w-full border border-slate-300 rounded-xl px-4 py-3 text-sm outline-none focus:border-blue-600 transition appearance-none bg-white font-bold text-slate-900 shadow-sm"
+                                                            
+                                                            const html = e.dataTransfer.getData("text/html");
+                                                            if (html) {
+                                                                const srcMatch = html.match(/src=["'](.*?)["']/);
+                                                                if (srcMatch && srcMatch[1]) {
+                                                                    setFormData({ ...formData, image: srcMatch[1] });
+                                                                    return;
+                                                                }
+                                                            }
+                                                            
+                                                            const uri = e.dataTransfer.getData("text/uri-list");
+                                                            if (uri && (uri.startsWith("http") || uri.startsWith("data:image/"))) {
+                                                                setFormData({ ...formData, image: uri });
+                                                                return;
+                                                            }
+                                                            
+                                                            const text = e.dataTransfer.getData("text/plain");
+                                                            if (text && (text.startsWith("http") || text.startsWith("data:image/"))) {
+                                                                setFormData({ ...formData, image: text });
+                                                            }
+                                                        }}
+                                                        onClick={() => fileInputRef.current?.click()}
                                                     >
-                                                        <option value="">Menyuni tanlang</option>
-                                                        {dbCategories.map(cat => <option key={cat.id} value={cat.id}>{cat.name}</option>)}
-                                                        <option value="ADD_NEW" className="font-bold text-blue-600 bg-blue-50">+ Yangi menyu qo'shish</option>
-                                                    </select>
-                                                </div>
-                                                <div>
-                                                    <label className="block text-sm font-black text-slate-900 mb-1.5">Saralashtirish</label>
-                                                    <input type="text" placeholder="Tartib raqami" value={formData.sortOrder || ""} onChange={e => setFormData({ ...formData, sortOrder: e.target.value })} className="w-full border border-slate-300 rounded-xl px-4 py-3 text-sm outline-none focus:border-blue-600 transition placeholder:text-slate-400 font-bold text-slate-900 shadow-sm" />
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    <div className="pt-4 border-t border-slate-100">
-                                        <label className="block text-sm font-bold text-slate-700 mb-4 flex items-center justify-between">
-                                            Retseptlar
-                                            <button type="button" onClick={() => setIsRecipeModalOpen(true)} className="text-sm text-[#007bff] hover:text-blue-700 font-bold flex items-center gap-1">
-                                                <Plus size={16} /> Qo'shish
-                                            </button>
-                                        </label>
-                                        {formData.recipes && formData.recipes.length > 0 ? (
-                                            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
-                                                {formData.recipes.map((r, idx) => {
-                                                    const found = dbXomashyo.find(x => x.id === r.xomashyoId);
-                                                    return (
-                                                        <div key={idx} className="flex items-center justify-between text-sm bg-white p-2.5 rounded-lg border border-slate-100 shadow-sm">
-                                                            <span className="font-medium text-slate-700">{found?.name || 'Topilmadi'}</span>
-                                                            <div className="flex items-center gap-4">
-                                                                <span className="text-slate-500 font-semibold">{r.amount} <span className="text-slate-400 font-normal">{found?.unit}</span></span>
-                                                                <button type="button" onClick={() => {
-                                                                    const newRecipes = [...(formData.recipes || [])];
-                                                                    newRecipes.splice(idx, 1);
-                                                                    setFormData({ ...formData, recipes: newRecipes });
-                                                                    updateCalculatedCost(newRecipes, formData.autoCalculate || false);
-                                                                }} className="text-red-500 hover:text-red-600 p-1 bg-red-50 hover:bg-red-100 rounded-md transition"><Trash2 size={14} /></button>
-                                                            </div>
-                                                        </div>
-                                                    );
-                                                })}
-                                            </div>
-                                        ) : (
-                                            <div className="text-sm text-slate-400 italic text-center py-4 bg-slate-50 rounded-xl border border-slate-200 border-dashed">Hali retsept qo'shilmagan</div>
-                                        )}
-                                    </div>
-
-                                    {/* Modifikatorlar - only visible for Set-menu */}
-                                    {formData.isSetMenu && (
-                                        <div className="pt-4 border-t border-slate-100">
-                                            <label className="flex text-sm font-bold text-slate-700 mb-4 items-center justify-between">
-                                                <span className="flex items-center gap-2">
-                                                    <Layers size={16} className="text-purple-500" />
-                                                    Modifikatorlar
-                                                    <span className="text-[11px] font-normal text-slate-400">(mijoz set ichidan tanlaydi)</span>
-                                                </span>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => openModifierModal()}
-                                                    className="text-sm text-purple-600 hover:text-purple-700 font-bold flex items-center gap-1 px-2 py-1 bg-purple-50 border border-purple-200 rounded-lg hover:bg-purple-100 transition"
-                                                >
-                                                    <Plus size={15} /> Modifikator qo&apos;shish
-                                                </button>
-                                            </label>
-                                            {formData.modifiers && formData.modifiers.length > 0 ? (
-                                                <div className="space-y-3">
-                                                    {formData.modifiers.map((group, idx) => (
-                                                        <div key={group.id} className="bg-purple-50 border border-purple-200 rounded-xl p-3">
-                                                            <div className="flex items-center justify-between mb-2">
-                                                                <span className="font-bold text-sm text-purple-900 flex items-center gap-1.5">
-                                                                    <Layers size={14} className="text-purple-500" />
-                                                                    {group.name}
-                                                                </span>
-                                                                <div className="flex items-center gap-1">
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => openModifierModal(idx)}
-                                                                        className="p-1 text-purple-600 hover:bg-purple-200 rounded transition"
-                                                                    >
-                                                                        <Pencil size={13} />
-                                                                    </button>
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => removeModifierGroup(idx)}
-                                                                        className="p-1 text-red-500 hover:bg-red-100 rounded transition"
-                                                                    >
-                                                                        <Trash2 size={13} />
-                                                                    </button>
+                                                        {formData.image ? (
+                                                            <>
+                                                                <img src={formData.image} alt="taom rasmi" className="absolute inset-0 w-full h-full object-cover" />
+                                                                <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-all flex flex-col items-center justify-center gap-1.5 backdrop-blur-2xs">
+                                                                    <div className="w-8 h-8 rounded-full bg-white/90 flex items-center justify-center text-slate-800">
+                                                                        <ImageIcon size={15} />
+                                                                    </div>
+                                                                    <span className="text-white text-[11px] font-bold">O'zgartirish</span>
+                                                                </div>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={(e) => { e.stopPropagation(); setFormData({ ...formData, image: null }); }}
+                                                                    className="absolute top-2 right-2 bg-red-500 hover:bg-red-600 text-white rounded-full w-5 h-5 flex items-center justify-center shadow-md z-10 transition"
+                                                                >
+                                                                    <X size={11} strokeWidth={2.5} />
+                                                                </button>
+                                                            </>
+                                                        ) : (
+                                                            <div className="flex flex-col items-center gap-2 pointer-events-none text-slate-400 px-2 text-center">
+                                                                <div className="w-10 h-10 rounded-xl bg-white shadow-xs border border-slate-200/80 flex items-center justify-center text-blue-600 group-hover:scale-105 transition">
+                                                                    <ImageIcon size={20} />
+                                                                </div>
+                                                                <div>
+                                                                    <p className="text-xs font-bold text-slate-700">Rasm yuklash</p>
+                                                                    <p className="text-[10px] text-slate-400 mt-0.5">3:4 nisbatda</p>
                                                                 </div>
                                                             </div>
-                                                            <div className="flex flex-wrap gap-2">
-                                                                {group.items.length === 0 ? (
-                                                                    <span className="text-xs text-purple-400 italic">Mahsulotlar qo&apos;shilmagan</span>
-                                                                ) : (
-                                                                    group.items.map(item => (
-                                                                        <span key={item.id} className="px-2.5 py-1 bg-white border border-purple-300 rounded-full text-xs font-semibold text-purple-800">
-                                                                            {item.name}
-                                                                        </span>
-                                                                    ))
+                                                        )}
+                                                    </div>
+                                                    <input
+                                                        ref={fileInputRef}
+                                                        type="file"
+                                                        accept="image/*"
+                                                        className="hidden"
+                                                        onChange={(e) => {
+                                                            const file = e.target.files?.[0];
+                                                            if (file) {
+                                                                compressImage(file).then(compressed => {
+                                                                    if (compressed) setFormData(prev => ({ ...prev, image: compressed }));
+                                                                });
+                                                            }
+                                                        }}
+                                                    />
+                                                </div>
+
+                                                {/* Core Inputs */}
+                                                <div className="flex-1 space-y-3">
+                                                    
+                                                    {/* Row 1: Turi & Sotish Narxi (& Qo'lda Tannarx) */}
+                                                    <div className={`grid ${!formData.autoCalculate ? "grid-cols-1 sm:grid-cols-3" : "grid-cols-2"} gap-3`}>
+                                                        <div>
+                                                            <label className="block text-xs font-bold text-slate-600 mb-1 flex items-center gap-1.5">
+                                                                <Tag size={13} className="text-blue-600" /> Turi
+                                                            </label>
+                                                            <div className="flex p-1 bg-slate-100 border border-slate-200/90 rounded-xl h-[38px] items-center">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setFormData({ ...formData, type: "taom" })}
+                                                                    className={`flex-1 h-full flex items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition-all ${formData.type === "taom" ? "bg-white text-blue-700 shadow-xs border border-slate-200" : "text-slate-500 hover:text-slate-800"}`}
+                                                                >
+                                                                    <UtensilsCrossed size={12} /> Taom
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setFormData({ ...formData, type: "mahsulot" })}
+                                                                    className={`flex-1 h-full flex items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition-all ${formData.type === "mahsulot" ? "bg-white text-emerald-700 shadow-xs border border-slate-200" : "text-slate-500 hover:text-slate-800"}`}
+                                                                >
+                                                                    <Package size={12} /> Mahsulot
+                                                                </button>
+                                                            </div>
+                                                        </div>
+
+                                                        <div>
+                                                            <label className="block text-xs font-bold text-slate-600 mb-1 flex items-center gap-1.5">
+                                                                <Coins size={13} className="text-amber-500" /> Sotish narxi <span className="text-red-500">*</span>
+                                                            </label>
+                                                            <div className="relative">
+                                                                <input
+                                                                    type="number"
+                                                                    placeholder="0"
+                                                                    value={formData.price || ""}
+                                                                    onChange={e => setFormData({ ...formData, price: Number(e.target.value) })}
+                                                                    required
+                                                                    className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-3 pr-12 h-[38px] text-xs font-bold text-slate-900 outline-none focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-500/10 transition"
+                                                                />
+                                                                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 select-none">so'm</span>
+                                                            </div>
+                                                        </div>
+
+                                                        {!formData.autoCalculate && (
+                                                            <div>
+                                                                <label className="block text-xs font-bold text-amber-700 mb-1 flex items-center gap-1.5">
+                                                                    <Calculator size={13} className="text-amber-600" /> Tannarx (qo'lda)
+                                                                </label>
+                                                                <div className="relative">
+                                                                    <input
+                                                                        type="number"
+                                                                        placeholder="0"
+                                                                        value={formData.cost !== undefined ? formData.cost : ""}
+                                                                        onChange={e => setFormData({ ...formData, cost: Number(e.target.value) })}
+                                                                        className="w-full bg-amber-50/60 border border-amber-300 rounded-xl pl-3 pr-12 h-[38px] text-xs font-bold text-amber-900 outline-none focus:bg-white focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 transition"
+                                                                    />
+                                                                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-amber-600/70 select-none">so'm</span>
+                                                                </div>
+                                                            </div>
+                                                        )}
+                                                    </div>
+
+                                                    {/* Row 2: Nomi */}
+                                                    <div>
+                                                        <label className="block text-xs font-bold text-slate-600 mb-1 flex items-center gap-1.5">
+                                                            <UtensilsCrossed size={13} className="text-blue-600" /> Nomi <span className="text-red-500">*</span>
+                                                        </label>
+                                                        <input
+                                                            type="text"
+                                                            placeholder="Masalan: Osh, Palov, Choy, Coca Cola..."
+                                                            value={formData.name}
+                                                            onChange={e => setFormData({ ...formData, name: e.target.value })}
+                                                            required
+                                                            className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 h-[38px] text-xs font-bold text-slate-900 outline-none focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-500/10 transition"
+                                                        />
+                                                    </div>
+
+                                                    {/* Row 3: Menyu & Saralashtirish */}
+                                                    <div className="grid grid-cols-2 gap-3">
+                                                        <div>
+                                                            <label className="block text-xs font-bold text-slate-600 mb-1 flex items-center gap-1.5">
+                                                                <FolderOpen size={13} className="text-indigo-500" /> Menyu (Kategoriya)
+                                                            </label>
+                                                            <select
+                                                                value={formData.categoryId}
+                                                                onChange={e => {
+                                                                    if (e.target.value === "ADD_NEW") {
+                                                                        setIsNewMenuModalOpen(true);
+                                                                    } else {
+                                                                        setFormData({ ...formData, categoryId: e.target.value });
+                                                                    }
+                                                                }}
+                                                                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 h-[38px] text-xs outline-none focus:bg-white focus:border-blue-600 font-bold text-slate-800 transition"
+                                                            >
+                                                                <option value="">Menyuni tanlang</option>
+                                                                {dbCategories.map(cat => <option key={cat.id} value={cat.id}>{cat.name}</option>)}
+                                                                <option value="ADD_NEW" className="font-bold text-blue-600 bg-blue-50">+ Yangi menyu</option>
+                                                            </select>
+                                                        </div>
+                                                        <div>
+                                                            <label className="block text-xs font-bold text-slate-600 mb-1 flex items-center gap-1.5">
+                                                                <ArrowUpDown size={13} className="text-slate-500" /> Saralashtirish
+                                                            </label>
+                                                            <input
+                                                                type="text"
+                                                                placeholder="Tartib raqami"
+                                                                value={formData.sortOrder || ""}
+                                                                onChange={e => setFormData({ ...formData, sortOrder: e.target.value })}
+                                                                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 h-[38px] text-xs outline-none focus:bg-white focus:border-blue-600 font-bold text-slate-800 transition"
+                                                            />
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            {/* Secondary Parameters */}
+                                            <div className="pt-3 border-t border-slate-100 grid grid-cols-2 sm:grid-cols-3 gap-3">
+                                                <div>
+                                                    <label className="block text-xs font-bold text-slate-600 mb-1 flex items-center gap-1.5">
+                                                        <Scale size={13} className="text-slate-500" /> O'lchov birligi
+                                                    </label>
+                                                    <select
+                                                        value={formData.unit || ""}
+                                                        onChange={e => setFormData({ ...formData, unit: e.target.value })}
+                                                        className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 h-[38px] text-xs outline-none focus:bg-white focus:border-blue-600 font-bold text-slate-800 transition"
+                                                    >
+                                                        <option value="">Tanlang</option>
+                                                        <option value="dona">Dona</option>
+                                                        <option value="kg">Kg</option>
+                                                        <option value="litr">Litr</option>
+                                                        <option value="porsiya">Porsiya</option>
+                                                    </select>
+                                                </div>
+
+                                                <div>
+                                                    <label className="block text-xs font-bold text-slate-600 mb-1 flex items-center gap-1.5">
+                                                        <Printer size={13} className="text-orange-500" /> Oshxona printeri
+                                                    </label>
+                                                    <select
+                                                        value={(formData as any).printerIp || formData.printer || ""}
+                                                        onChange={e => setFormData({ ...formData, printer: e.target.value, ...({ printerIp: e.target.value } as any) })}
+                                                        className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 h-[38px] text-xs outline-none focus:bg-white focus:border-orange-500 font-bold text-slate-800 transition"
+                                                    >
+                                                        <option value="">Tanlanmagan</option>
+                                                        {printersList.map(p => (
+                                                            <option key={p.id} value={`${p.ipAddress}`}>{p.name} ({p.ipAddress}:{p.port})</option>
+                                                        ))}
+                                                    </select>
+                                                </div>
+
+                                                <div>
+                                                    <label className="block text-xs font-bold text-slate-600 mb-1 flex items-center gap-1.5">
+                                                        <List size={13} className="text-slate-500" /> Printer guruhi
+                                                    </label>
+                                                    <select
+                                                        value={formData.printers || ""}
+                                                        onChange={e => setFormData({ ...formData, printers: e.target.value })}
+                                                        className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 h-[38px] text-xs outline-none focus:bg-white focus:border-blue-600 font-bold text-slate-800 transition"
+                                                    >
+                                                        <option value="">Tanlang</option>
+                                                        <option value="all">Barchasi</option>
+                                                    </select>
+                                                </div>
+
+                                                {/* Ombor & Qoldiq if Mahsulot */}
+                                                {formData.type === "mahsulot" && (
+                                                    <>
+                                                        <div className="col-span-2">
+                                                            <label className="block text-xs font-bold text-slate-600 mb-1 flex items-center gap-1.5">
+                                                                <Warehouse size={13} className="text-blue-600" /> Sarflanish ombori
+                                                            </label>
+                                                            <div className="flex gap-2">
+                                                                <select
+                                                                    value={(formData as any).warehouse || ""}
+                                                                    onChange={e => setFormData({ ...formData, warehouse: e.target.value } as any)}
+                                                                    className="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3 h-[38px] text-xs outline-none focus:bg-white focus:border-blue-600 font-bold text-slate-800 transition"
+                                                                >
+                                                                    <option value="">Ombor tanlanmagan</option>
+                                                                    <option value="Asosiy Ombor">Asosiy Ombor (Glavniy)</option>
+                                                                    <option value="Zaxira Ombor">Zaxira Ombor</option>
+                                                                    <option value="Bufet Ombor">Bufet Ombor</option>
+                                                                </select>
+                                                                {!(formData as any).warehouse && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => setFormData({ ...formData, warehouse: "Asosiy Ombor" } as any)}
+                                                                        className="px-3 h-[38px] bg-blue-600 text-white rounded-xl text-xs font-bold hover:bg-blue-700 transition shadow-xs shrink-0"
+                                                                    >
+                                                                        Glavniy
+                                                                    </button>
                                                                 )}
                                                             </div>
                                                         </div>
-                                                    ))}
-                                                </div>
-                                            ) : (
-                                                <div
-                                                    className="text-sm text-purple-400 italic text-center py-6 bg-purple-50 rounded-xl border border-purple-200 border-dashed cursor-pointer hover:bg-purple-100 transition"
-                                                    onClick={() => openModifierModal()}
-                                                >
-                                                    <Layers size={24} className="mx-auto mb-2 text-purple-300" />
-                                                    Modifikator qo&apos;shish uchun bosing
-                                                </div>
-                                            )}
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-
-                            {/* Additional Settings Block (Previously Right Column) */}
-                            <div className="bg-white rounded-2xl p-6 lg:p-8 border border-slate-200 shadow-sm space-y-6">
-
-                                {/* Type toggle */}
-                                <div className="flex p-1 bg-slate-200 rounded-xl max-w-sm">
-                                    <button type="button" onClick={() => setFormData({ ...formData, type: "taom" })} className={`flex-1 flex items-center px-4 py-2.5 rounded-lg text-sm font-bold transition ${formData.type === "taom" ? "bg-blue-600 text-white shadow-md border border-blue-700" : "text-slate-700 hover:text-slate-900 hover:bg-slate-300"}`}>
-                                        <div className="flex items-center gap-2">
-                                            <div className={`w-3.5 h-3.5 rounded-full border-[3px] flex items-center justify-center ${formData.type === "taom" ? "border-white" : "border-slate-400"}`}>
+                                                        <div>
+                                                            <label className="block text-xs font-bold text-slate-600 mb-1">Qoldiq miqdori</label>
+                                                            <input
+                                                                type="number"
+                                                                placeholder="0"
+                                                                value={formData.stock || ""}
+                                                                onChange={e => setFormData({ ...formData, stock: Number(e.target.value) })}
+                                                                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 h-[38px] text-xs outline-none focus:bg-white focus:border-blue-600 font-bold text-slate-900 transition"
+                                                            />
+                                                        </div>
+                                                    </>
+                                                )}
                                             </div>
-                                            Taom
                                         </div>
-                                    </button>
-                                    <button type="button" onClick={() => setFormData({ ...formData, type: "mahsulot" })} className={`flex-1 flex items-center px-4 py-2.5 rounded-lg text-sm font-bold transition ${formData.type === "mahsulot" ? "bg-blue-600 text-white shadow-md border border-blue-700" : "text-slate-700 hover:text-slate-900 hover:bg-slate-300"}`}>
-                                        <div className="flex items-center gap-2">
-                                            <div className={`w-3.5 h-3.5 rounded-full border-[3px] flex items-center justify-center ${formData.type === "mahsulot" ? "border-white" : "border-slate-500"}`}>
+                                    </div>
+
+                                    {/* Right Column: Sozlamalar, Retseptlar & Modifikatorlar (5 cols) */}
+                                    <div className="lg:col-span-5 flex flex-col justify-between gap-3">
+                                        
+                                        {/* Sozlamalar 2x2 interactive cards */}
+                                        <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs">
+                                            <div className="flex items-center gap-2 mb-3 text-xs font-bold text-slate-500 uppercase tracking-wider">
+                                                <SlidersHorizontal size={13} className="text-slate-400" />
+                                                <span>Holat va Sozlamalar</span>
                                             </div>
-                                            Mahsulot
-                                        </div>
-                                    </button>
-                                </div>
-
-                                <div>
-                                    <label className="block text-sm font-black text-slate-900 mb-2">Sotish narxi <span className="text-red-600">*</span></label>
-                                    <input type="number" placeholder="Sotish narxini kiriting" value={formData.price || ""} onChange={e => setFormData({ ...formData, price: Number(e.target.value) })} required className="w-full border border-slate-300 rounded-xl px-4 py-3 text-sm outline-none focus:border-blue-600 transition placeholder:text-slate-400 font-bold text-slate-900" />
-                                </div>
-
-                                {/* Sarflanish ombori — only for mahsulot type */}
-                                {formData.type === "mahsulot" && (
-                                    <div>
-                                        <label className="block text-sm font-black text-slate-900 mb-2 flex items-center gap-2">
-                                            🏭 Sarflanish ombori
-                                            <span className="text-[10px] font-normal text-slate-400">(omborda ko&apos;rinishi uchun tanlang)</span>
-                                        </label>
-                                        <div className="flex gap-2">
-                                            <select
-                                                value={(formData as any).warehouse || ""}
-                                                onChange={e => setFormData({ ...formData, warehouse: e.target.value } as any)}
-                                                className="flex-1 border-2 border-blue-300 rounded-xl px-4 py-3 text-sm outline-none focus:border-blue-600 transition appearance-none bg-white font-bold text-slate-900"
-                                            >
-                                                <option value="">Ombor tanlanmagan (ko&apos;rinmaydi)</option>
-                                                <option value="Asosiy Ombor">🏭 Asosiy Ombor (Glavniy)</option>
-                                                <option value="Zaxira Ombor">📦 Zaxira Ombor</option>
-                                                <option value="Bufet Ombor">🍹 Bufet Ombor</option>
-                                            </select>
-                                            {!(formData as any).warehouse && (
+                                            
+                                            <div className="grid grid-cols-2 gap-2">
+                                                {/* 1. Holat */}
                                                 <button
                                                     type="button"
-                                                    onClick={() => setFormData({ ...formData, warehouse: "Asosiy Ombor" } as any)}
-                                                    className="px-4 py-3 bg-blue-600 text-white rounded-xl text-xs font-bold hover:bg-blue-700 transition whitespace-nowrap shadow-md"
+                                                    onClick={() => setFormData(prev => ({ ...prev, inStock: !prev.inStock }))}
+                                                    className={`p-2 rounded-xl border transition-all flex items-center justify-between text-left ${formData.inStock ? 'border-emerald-300 bg-emerald-50/50 ring-1 ring-emerald-500/20' : 'border-slate-200/90 bg-slate-50/60 hover:bg-slate-100/70'}`}
                                                 >
-                                                    ✅ Glavniy
+                                                    <div className="flex items-center gap-2 min-w-0">
+                                                        <div className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${formData.inStock ? 'bg-emerald-500 text-white shadow-xs' : 'bg-slate-200 text-slate-500'}`}>
+                                                            <Power size={12} strokeWidth={2.5} />
+                                                        </div>
+                                                        <div className="min-w-0">
+                                                            <p className="text-[11px] font-bold text-slate-800 leading-tight">Holat</p>
+                                                            <p className="text-[9px] text-slate-400 font-medium truncate">{formData.inStock ? "Faol sotuvda" : "Nofaol"}</p>
+                                                        </div>
+                                                    </div>
+                                                    <div className={`w-8 h-4.5 rounded-full transition-colors relative shrink-0 ml-1.5 ${formData.inStock ? 'bg-emerald-500' : 'bg-slate-300'}`}>
+                                                        <div className={`w-3.5 h-3.5 rounded-full bg-white transition-transform shadow-xs absolute top-0.5 left-0.5 ${formData.inStock ? 'translate-x-3.5' : 'translate-x-0'}`} />
+                                                    </div>
                                                 </button>
-                                            )}
+
+                                                {/* 2. Shtrix-kod */}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setFormData(prev => ({ ...prev, hasBarcode: !prev.hasBarcode }))}
+                                                    className={`p-2 rounded-xl border transition-all flex items-center justify-between text-left ${formData.hasBarcode ? 'border-blue-300 bg-blue-50/50 ring-1 ring-blue-500/20' : 'border-slate-200/90 bg-slate-50/60 hover:bg-slate-100/70'}`}
+                                                >
+                                                    <div className="flex items-center gap-2 min-w-0">
+                                                        <div className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${formData.hasBarcode ? 'bg-blue-600 text-white shadow-xs' : 'bg-slate-200 text-slate-500'}`}>
+                                                            <Barcode size={12} strokeWidth={2.5} />
+                                                        </div>
+                                                        <div className="min-w-0">
+                                                            <p className="text-[11px] font-bold text-slate-800 leading-tight">Shtrix-kod</p>
+                                                            <p className="text-[9px] text-slate-400 font-medium truncate">{formData.hasBarcode ? "Mavjud" : "Yo'q"}</p>
+                                                        </div>
+                                                    </div>
+                                                    <div className={`w-8 h-4.5 rounded-full transition-colors relative shrink-0 ml-1.5 ${formData.hasBarcode ? 'bg-blue-600' : 'bg-slate-300'}`}>
+                                                        <div className={`w-3.5 h-3.5 rounded-full bg-white transition-transform shadow-xs absolute top-0.5 left-0.5 ${formData.hasBarcode ? 'translate-x-3.5' : 'translate-x-0'}`} />
+                                                    </div>
+                                                </button>
+
+                                                {/* 3. Avto tannarx */}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setFormData(prev => { 
+                                                        const newVal = !prev.autoCalculate; 
+                                                        updateCalculatedCost(prev.recipes || [], newVal); 
+                                                        return { ...prev, autoCalculate: newVal }; 
+                                                    })}
+                                                    className={`p-2 rounded-xl border transition-all flex items-center justify-between text-left ${formData.autoCalculate ? 'border-amber-300 bg-amber-50/50 ring-1 ring-amber-500/20' : 'border-slate-200/90 bg-slate-50/60 hover:bg-slate-100/70'}`}
+                                                >
+                                                    <div className="flex items-center gap-2 min-w-0">
+                                                        <div className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${formData.autoCalculate ? 'bg-amber-500 text-white shadow-xs' : 'bg-slate-200 text-slate-500'}`}>
+                                                            <Calculator size={12} strokeWidth={2.5} />
+                                                        </div>
+                                                        <div className="min-w-0">
+                                                            <p className="text-[11px] font-bold text-slate-800 leading-tight">Tannarx</p>
+                                                            <p className="text-[9px] text-slate-400 font-medium truncate">{formData.autoCalculate ? "Avto hisob" : "Qo'lda"}</p>
+                                                        </div>
+                                                    </div>
+                                                    <div className={`w-8 h-4.5 rounded-full transition-colors relative shrink-0 ml-1.5 ${formData.autoCalculate ? 'bg-amber-500' : 'bg-slate-300'}`}>
+                                                        <div className={`w-3.5 h-3.5 rounded-full bg-white transition-transform shadow-xs absolute top-0.5 left-0.5 ${formData.autoCalculate ? 'translate-x-3.5' : 'translate-x-0'}`} />
+                                                    </div>
+                                                </button>
+
+                                                {/* 4. Set-menyu */}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setFormData(prev => ({ ...prev, isSetMenu: !prev.isSetMenu }))}
+                                                    className={`p-2 rounded-xl border transition-all flex items-center justify-between text-left ${formData.isSetMenu ? 'border-purple-300 bg-purple-50/50 ring-1 ring-purple-500/20' : 'border-slate-200/90 bg-slate-50/60 hover:bg-slate-100/70'}`}
+                                                >
+                                                    <div className="flex items-center gap-2 min-w-0">
+                                                        <div className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${formData.isSetMenu ? 'bg-purple-600 text-white shadow-xs' : 'bg-slate-200 text-slate-500'}`}>
+                                                            <Layers size={12} strokeWidth={2.5} />
+                                                        </div>
+                                                        <div className="min-w-0">
+                                                            <p className="text-[11px] font-bold text-slate-800 leading-tight">Set-menyu</p>
+                                                            <p className="text-[9px] text-slate-400 font-medium truncate">{formData.isSetMenu ? "Kombo faol" : "Oddiy"}</p>
+                                                        </div>
+                                                    </div>
+                                                    <div className={`w-8 h-4.5 rounded-full transition-colors relative shrink-0 ml-1.5 ${formData.isSetMenu ? 'bg-purple-600' : 'bg-slate-300'}`}>
+                                                        <div className={`w-3.5 h-3.5 rounded-full bg-white transition-transform shadow-xs absolute top-0.5 left-0.5 ${formData.isSetMenu ? 'translate-x-3.5' : 'translate-x-0'}`} />
+                                                    </div>
+                                                </button>
+
+                                                {/* 5. Qozonli taom (Partiyali pishirish) */}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setFormData(prev => ({ ...prev, isBatchCooked: !prev.isBatchCooked }))}
+                                                    className={`col-span-2 p-2 rounded-xl border transition-all flex items-center justify-between text-left ${formData.isBatchCooked ? 'border-orange-300 bg-orange-50/70 ring-1 ring-orange-500/25' : 'border-slate-200/90 bg-slate-50/60 hover:bg-slate-100/70'}`}
+                                                >
+                                                    <div className="flex items-center gap-2 min-w-0">
+                                                        <div className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${formData.isBatchCooked ? 'bg-gradient-to-tr from-amber-600 to-orange-500 text-white shadow-xs' : 'bg-slate-200 text-slate-500'}`}>
+                                                            <Soup size={13} strokeWidth={2.5} />
+                                                        </div>
+                                                        <div className="min-w-0">
+                                                            <div className="flex items-center gap-1.5">
+                                                                <p className="text-[11px] font-bold text-slate-800 leading-tight">Qozonli taom (Partiya)</p>
+                                                                {formData.isBatchCooked && (
+                                                                    <span className="text-[8px] font-black uppercase tracking-wider bg-orange-100 text-orange-700 px-1 py-0.2 rounded">Qozon</span>
+                                                                )}
+                                                            </div>
+                                                            <p className="text-[9px] text-slate-400 font-medium truncate">
+                                                                {formData.isBatchCooked ? "Pishirish akty orqali ombordan yechiladi, qoldiq qozonda hisoblanadi" : "Kassadan har bir chek sotilganda ombordan yechiladi"}
+                                                            </p>
+                                                        </div>
+                                                    </div>
+                                                    <div className={`w-8 h-4.5 rounded-full transition-colors relative shrink-0 ml-1.5 ${formData.isBatchCooked ? 'bg-orange-500' : 'bg-slate-300'}`}>
+                                                        <div className={`w-3.5 h-3.5 rounded-full bg-white transition-transform shadow-xs absolute top-0.5 left-0.5 ${formData.isBatchCooked ? 'translate-x-3.5' : 'translate-x-0'}`} />
+                                                    </div>
+                                                </button>
+
+                                                {/* Barcode input field if hasBarcode is true */}
+                                                {formData.hasBarcode && (
+                                                    <div className="col-span-2 mt-1 p-2.5 rounded-xl bg-blue-50/70 border border-blue-200 animate-fade-in">
+                                                        <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center justify-between">
+                                                            <span className="flex items-center gap-1.5 text-blue-700">
+                                                                <Barcode size={13} className="text-blue-600" /> Shtrix-kod raqami
+                                                            </span>
+                                                            <span className="text-[9px] text-slate-400 font-normal">Skaner orqali yoki qo'lda</span>
+                                                        </label>
+                                                        <div className="relative">
+                                                            <input
+                                                                type="text"
+                                                                placeholder="Shtrix-kodni skanerlang yoki yozing..."
+                                                                value={formData.barcode || ""}
+                                                                onChange={e => setFormData({ ...formData, barcode: e.target.value })}
+                                                                className="w-full bg-white border border-blue-300 rounded-lg px-3 py-1.5 text-xs font-mono font-bold text-slate-900 outline-none focus:ring-2 focus:ring-blue-500/20"
+                                                                autoFocus
+                                                            />
+                                                            {formData.barcode && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setFormData({ ...formData, barcode: "" })}
+                                                                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs font-bold"
+                                                                >
+                                                                    ✕
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                )}
+                                            </div>
                                         </div>
-                                        {(formData as any).warehouse && (
-                                            <p className="text-xs text-emerald-600 font-bold mt-1.5">
-                                                ✅ Bu mahsulot &quot;{(formData as any).warehouse}&quot;da ombor qoldiqlarda ko&apos;rinadi
-                                            </p>
+
+                                        {/* Retseptlar (Tarkibi) */}
+                                        <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs flex-1 flex flex-col justify-between">
+                                            <div>
+                                                <div className="flex items-center justify-between mb-2">
+                                                    <div className="flex items-center gap-2">
+                                                        <div className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center border border-blue-200/60">
+                                                            <ChefHat size={14} />
+                                                        </div>
+                                                        <div>
+                                                            <span className="text-xs font-bold text-slate-800">Retsept (Kalkulyatsiya)</span>
+                                                            <span className="text-[10px] text-slate-400 block -mt-0.5">Xomashyolar, Brutto/Netto va tannarx</span>
+                                                        </div>
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setIsRecipeModalOpen(true)}
+                                                        className="text-xs text-blue-600 hover:text-white hover:bg-blue-600 border border-blue-300/80 font-bold flex items-center gap-1 px-2.5 py-1 rounded-lg transition shadow-2xs"
+                                                    >
+                                                        <Plus size={13} strokeWidth={2.5} /> Masalliq qo'shish
+                                                    </button>
+                                                </div>
+
+                                                {formData.recipes && formData.recipes.length > 0 ? (
+                                                    <div className="bg-slate-50/80 border border-slate-200/80 rounded-xl p-2 max-h-36 overflow-y-auto space-y-1.5">
+                                                        {formData.recipes.map((r, idx) => {
+                                                            const found = dbXomashyo.find(x => x.id === r.xomashyoId);
+                                                            const brutto = r.brutto ?? r.amount ?? 0;
+                                                            const loss = r.lossPercent ?? 0;
+                                                            const netto = r.netto ?? (loss > 0 ? (brutto * (1 - loss / 100)) : brutto);
+                                                            const ingCost = r.cost ?? (Math.round(brutto * (found?.price || 0)));
+                                                            return (
+                                                                <div key={idx} className="flex items-center justify-between text-xs bg-white px-2.5 py-1.5 rounded-lg border border-slate-200/80 shadow-2xs hover:border-blue-300 transition">
+                                                                    <div className="flex items-center gap-2 min-w-0 mr-2">
+                                                                        <div className={`w-1.5 h-1.5 rounded-full shrink-0 ${ (r as any).ingredientType === 'polfabrikat' ? 'bg-orange-500' : 'bg-blue-500' }`}></div>
+                                                                        <div className="min-w-0">
+                                                                            <div className="flex items-center gap-1.5">
+                                                                                <span className="font-bold text-slate-800 text-[11px] truncate block">{found?.name || 'Topilmadi'}</span>
+                                                                                {(r as any).ingredientType === 'polfabrikat' && (
+                                                                                    <span className="text-[8px] font-black bg-orange-100 text-orange-700 px-1 py-0.5 rounded shrink-0">POLF</span>
+                                                                                )}
+                                                                            </div>
+                                                                            <div className="flex items-center gap-2 text-[10px] text-slate-400">
+                                                                                <span>Brutto: <b className="text-slate-700 font-semibold">{brutto} {found?.unit}</b></span>
+                                                                                {loss > 0 && <span className="text-amber-600 font-bold bg-amber-50 px-1 rounded">-{loss}% chiqit</span>}
+                                                                                <span>Netto: <b className="text-emerald-700 font-semibold">{Number(netto).toFixed(3).replace(/\.?0+$/, '')} {found?.unit}</b></span>
+                                                                            </div>
+                                                                        </div>
+                                                                    </div>
+                                                                    <div className="flex items-center gap-2 shrink-0">
+                                                                        <span className="text-slate-800 font-extrabold text-[11px] bg-slate-50 border border-slate-200 px-1.5 py-0.5 rounded">
+                                                                            {ingCost.toLocaleString("uz-UZ")} so'm
+                                                                        </span>
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => {
+                                                                                const newRecipes = [...(formData.recipes || [])];
+                                                                                newRecipes.splice(idx, 1);
+                                                                                setFormData({ ...formData, recipes: newRecipes });
+                                                                                updateCalculatedCost(newRecipes, formData.autoCalculate ?? true);
+                                                                            }}
+                                                                            className="text-red-400 hover:text-red-600 p-1 hover:bg-red-50 rounded-lg transition"
+                                                                            title="O'chirish"
+                                                                        >
+                                                                            <Trash2 size={12} />
+                                                                        </button>
+                                                                    </div>
+                                                                </div>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                ) : (
+                                                    <div
+                                                        onClick={() => setIsRecipeModalOpen(true)}
+                                                        className="text-center py-3.5 px-4 bg-slate-50/60 hover:bg-blue-50/30 rounded-xl border border-dashed border-slate-200 hover:border-blue-300 transition cursor-pointer group"
+                                                    >
+                                                        <ChefHat size={22} className="mx-auto text-slate-300 group-hover:text-blue-500 transition mb-1" />
+                                                        <p className="text-xs font-bold text-slate-600 group-hover:text-blue-600 transition">Hali retsept qo'shilmagan</p>
+                                                        <p className="text-[10px] text-slate-400">Tannarxni hisoblash va ombor nazorati uchun xomashyo biriktiring</p>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        {/* Modifikatorlar - only for Set-menu */}
+                                        {formData.isSetMenu && (
+                                            <div className="bg-purple-50/60 rounded-2xl p-3.5 border border-purple-200 shadow-xs">
+                                                <div className="flex items-center justify-between mb-2">
+                                                    <span className="flex items-center gap-1.5 text-xs font-bold text-purple-900">
+                                                        <Layers size={14} className="text-purple-600" />
+                                                        Modifikatorlar guruhi
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => openModifierModal()}
+                                                        className="text-[11px] text-purple-700 hover:text-white hover:bg-purple-600 border border-purple-300 font-bold flex items-center gap-1 px-2.5 py-0.5 rounded-lg transition shadow-2xs"
+                                                    >
+                                                        <Plus size={12} strokeWidth={2.5} /> Guruh qo'shish
+                                                    </button>
+                                                </div>
+                                                {formData.modifiers && formData.modifiers.length > 0 ? (
+                                                    <div className="space-y-1.5 max-h-28 overflow-y-auto">
+                                                        {formData.modifiers.map((group, idx) => (
+                                                            <div key={group.id} className="bg-white border border-purple-200/80 rounded-xl p-2.5 text-xs shadow-2xs">
+                                                                <div className="flex items-center justify-between mb-1.5">
+                                                                    <span className="font-bold text-purple-900 flex items-center gap-1.5">
+                                                                        <div className="w-1.5 h-1.5 rounded-full bg-purple-500" />
+                                                                        {group.name}
+                                                                    </span>
+                                                                    <div className="flex items-center gap-1">
+                                                                        <button type="button" onClick={() => openModifierModal(idx)} className="p-1 text-purple-600 hover:bg-purple-50 rounded-md transition">
+                                                                            <Pencil size={11} />
+                                                                        </button>
+                                                                        <button type="button" onClick={() => removeModifierGroup(idx)} className="p-1 text-red-500 hover:bg-red-50 rounded-md transition">
+                                                                            <Trash2 size={11} />
+                                                                        </button>
+                                                                    </div>
+                                                                </div>
+                                                                <div className="flex flex-wrap gap-1">
+                                                                    {group.items.map(item => (
+                                                                        <span key={item.id} className="px-2 py-0.5 bg-purple-50 border border-purple-200 rounded-md text-[10px] font-semibold text-purple-800">
+                                                                            {item.name}
+                                                                        </span>
+                                                                    ))}
+                                                                </div>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                ) : (
+                                                    <div
+                                                        className="text-[11px] text-purple-600 italic text-center py-2 bg-white/80 rounded-xl border border-purple-200 border-dashed cursor-pointer hover:bg-purple-100/40 transition font-medium"
+                                                        onClick={() => openModifierModal()}
+                                                    >
+                                                        + Guruh qo'shish uchun bosing
+                                                    </div>
+                                                )}
+                                            </div>
                                         )}
                                     </div>
-                                )}
+                                </div>
+                            </div>
 
-                                {formData.type === "mahsulot" && (
-                                    <div>
-                                        <label className="block text-sm font-bold text-slate-700 mb-2">Qoldiq</label>
-                                        <input type="number" placeholder="Qoldiqni kiriting" value={formData.stock || ""} onChange={e => setFormData({ ...formData, stock: Number(e.target.value) })} className="w-full border border-slate-200 rounded-xl px-4 py-3 text-sm outline-none focus:border-blue-500 transition placeholder:text-slate-300" />
+                            {/* Modal Sticky Footer (Financial Overview & Actions) */}
+                            <div className="bg-white px-6 py-3 border-t border-slate-200/80 flex items-center justify-between shrink-0 shadow-lg shadow-slate-900/5">
+                                {/* Left: Financial indicators */}
+                                <div className="flex items-center gap-3">
+                                    <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-xs">
+                                        <span className="text-slate-500 font-medium">Tannarx:</span>
+                                        {!formData.autoCalculate ? (
+                                            <div className="flex items-center gap-1">
+                                                <input
+                                                    type="number"
+                                                    value={formData.cost !== undefined ? formData.cost : ""}
+                                                    onChange={e => setFormData({ ...formData, cost: Number(e.target.value) })}
+                                                    placeholder="0"
+                                                    className="w-20 bg-white border border-amber-300 rounded px-1.5 py-0.5 text-xs font-black text-amber-900 outline-none focus:ring-1 focus:ring-amber-500"
+                                                />
+                                                <span className="text-[10px] text-amber-700 font-bold bg-amber-100 px-1 py-0.2 rounded">Qo'lda</span>
+                                            </div>
+                                        ) : (
+                                            <span className="font-extrabold text-slate-900">
+                                                {formData.cost ? formData.cost.toLocaleString("uz-UZ") : "0"} so'm
+                                            </span>
+                                        )}
                                     </div>
-                                )}
 
-                                <div>
-                                    <label className="block text-sm font-bold text-slate-700 mb-2">O'lchov birligi</label>
-                                    <select value={formData.unit || ""} onChange={e => setFormData({ ...formData, unit: e.target.value })} className="w-full border border-slate-200 rounded-xl px-4 py-3 text-sm outline-none focus:border-blue-500 transition appearance-none bg-white font-medium text-slate-600">
-                                        <option value="">O'lchov birligini tanlang</option>
-                                        <option value="dona">Dona</option>
-                                        <option value="kg">Kg</option>
-                                        <option value="litr">Litr</option>
-                                        <option value="porsiya">Porsiya</option>
-                                    </select>
+                                    <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-blue-50/80 border border-blue-200 text-xs">
+                                        <span className="text-blue-600 font-medium">Sotish:</span>
+                                        <span className="font-extrabold text-blue-700">
+                                            {formData.price ? formData.price.toLocaleString("uz-UZ") : "0"} so'm
+                                        </span>
+                                    </div>
+
+                                    {/* Profit margin pill */}
+                                    {formData.price && formData.price > 0 && formData.cost !== undefined ? (
+                                        <div className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border ${
+                                            (formData.price - (formData.cost || 0)) >= 0 
+                                                ? "bg-emerald-50 text-emerald-700 border-emerald-200" 
+                                                : "bg-red-50 text-red-700 border-red-200"
+                                        }`}>
+                                            <Sparkles size={12} />
+                                            <span>Foyda: {(((formData.price - (formData.cost || 0)) / formData.price) * 100).toFixed(0)}%</span>
+                                        </div>
+                                    ) : null}
                                 </div>
 
-                                <div>
-                                    <label className="flex text-sm font-bold text-slate-700 mb-2 items-center gap-1.5">
-                                        🖨️ Printer (oshxona cheki)
-                                    </label>
-                                    <select
-                                        value={(formData as any).printerIp || formData.printer || ""}
-                                        onChange={e => setFormData({ ...formData, printer: e.target.value, ...({ printerIp: e.target.value } as any) })}
-                                        className="w-full border border-slate-200 rounded-xl px-4 py-3 text-sm outline-none focus:border-orange-500 transition appearance-none bg-white font-medium text-slate-600">
-                                        <option value="">Printer tanlanmagan</option>
-                                        {printersList.map(p => (
-                                            <option key={p.id} value={`${p.ipAddress}`}>{p.name} ({p.ipAddress}:{p.port})</option>
-                                        ))}
-                                    </select>
-                                    {printersList.length === 0 && (
-                                        <p className="text-xs text-orange-500 mt-1.5">⚠️ Sozlamalar &gt; Printerlar bo&apos;limida printer qo&apos;shing</p>
-                                    )}
-                                </div>
-
-                                <div>
-                                    <label className="block text-sm font-bold text-slate-700 mb-2">Printerlar</label>
-                                    <select value={formData.printers || ""} onChange={e => setFormData({ ...formData, printers: e.target.value })} className="w-full border border-slate-200 rounded-xl px-4 py-3 text-sm outline-none focus:border-blue-500 transition appearance-none bg-white font-medium text-slate-600">
-                                        <option value="">Printerni tanlang</option>
-                                        <option value="all">Barchasi</option>
-                                    </select>
-                                </div>
-
-                                <div className="space-y-5 pt-2">
-                                    {/* Toggle list */}
-                                    <button type="button" className="flex items-center gap-3 w-full text-left"
-                                        onClick={(e) => { e.preventDefault(); setFormData(prev => ({ ...prev, inStock: !prev.inStock })); }}>
-                                        <div className={`relative w-11 h-6 transition-colors rounded-full shrink-0 ${formData.inStock ? 'bg-blue-600' : 'bg-slate-200'}`}>
-                                            <div className={`absolute left-1 top-1 bg-white w-4 h-4 rounded-full transition-transform shadow-sm ${formData.inStock ? 'translate-x-5' : ''}`}></div>
-                                        </div>
-                                        <span className="text-sm font-bold text-slate-700 select-none">Holat</span>
+                                {/* Right: Action buttons */}
+                                <div className="flex items-center gap-2.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsModalOpen(false)}
+                                        className="px-4 py-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 text-xs font-bold transition border border-slate-200"
+                                    >
+                                        Bekor qilish
                                     </button>
-
-                                    <button type="button" className="flex items-center gap-3 w-full text-left"
-                                        onClick={(e) => { e.preventDefault(); setFormData(prev => ({ ...prev, hasBarcode: !prev.hasBarcode })); }}>
-                                        <div className={`relative w-11 h-6 transition-colors rounded-full shrink-0 ${formData.hasBarcode ? 'bg-blue-600' : 'bg-slate-200'}`}>
-                                            <div className={`absolute left-1 top-1 bg-white w-4 h-4 rounded-full transition-transform shadow-sm ${formData.hasBarcode ? 'translate-x-5' : ''}`}></div>
-                                        </div>
-                                        <span className="text-sm font-bold text-slate-700 select-none">Belgilash kodi mavjud</span>
-                                    </button>
-
-                                    <button type="button" className="flex items-center gap-3 w-full text-left"
-                                        onClick={(e) => { e.preventDefault(); setFormData(prev => { const newVal = !prev.autoCalculate; updateCalculatedCost(prev.recipes || [], newVal); return { ...prev, autoCalculate: newVal }; }); }}>
-                                        <div className={`relative w-11 h-6 transition-colors rounded-full shrink-0 ${formData.autoCalculate ? 'bg-blue-600' : 'bg-slate-200'}`}>
-                                            <div className={`absolute left-1 top-1 bg-white w-4 h-4 rounded-full transition-transform shadow-sm ${formData.autoCalculate ? 'translate-x-5' : ''}`}></div>
-                                        </div>
-                                        <span className="text-sm font-bold text-slate-700 select-none">Avtomatik hisob-kitob (Tannarx)</span>
-                                    </button>
-
-                                    <button type="button" className="flex items-center gap-3 w-full text-left"
-                                        onClick={(e) => { e.preventDefault(); setFormData(prev => ({ ...prev, isSetMenu: !prev.isSetMenu })); }}>
-                                        <div className={`relative w-11 h-6 transition-colors rounded-full shrink-0 ${formData.isSetMenu ? 'bg-blue-600' : 'bg-slate-200'}`}>
-                                            <div className={`absolute left-1 top-1 bg-white w-4 h-4 rounded-full transition-transform shadow-sm ${formData.isSetMenu ? 'translate-x-5' : ''}`}></div>
-                                        </div>
-                                        <span className="text-sm font-bold text-slate-700 select-none">Set-menyu</span>
-                                    </button>
-                                </div>
-
-                                <div className="pt-6 border-t border-slate-100">
-                                    <button type="submit" className="w-full py-4 rounded-xl bg-blue-600 text-white text-base font-black hover:bg-blue-700 transition shadow-md">
-                                        {editingItem ? t('common.edit') : t('common.add')}
+                                    <button
+                                        type="submit"
+                                        className="px-6 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-black shadow-md shadow-blue-500/25 hover:shadow-lg transition flex items-center gap-1.5"
+                                    >
+                                        <Check size={15} strokeWidth={2.5} />
+                                        <span>{editingItem ? t('common.edit') : t('common.add')}</span>
                                     </button>
                                 </div>
                             </div>
-                        </div>
-                    </form>
+                        </form>
+                    </div>
                 </div>,
                 document.body
             )}
@@ -994,76 +1430,340 @@ export default function TaomlarPage() {
                 document.body
             )}
 
-            {/* Sub Modal: Retsept Qo'shish matched with screenshot */}
+            {/* Sub Modal: Kulinar Tex-karta va Retsept Qo'shish */}
             {isRecipeModalOpen && createPortal(
-                <div className="fixed inset-0 z-[120] flex items-start justify-center pt-[15vh] bg-black/40 backdrop-blur-sm animate-fade-in shadow-2xl drop-shadow-2xl">
-                    <div className="bg-white rounded-lg shadow-2xl w-full max-w-5xl max-h-[85vh] flex flex-col border border-slate-200">
+                <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/50 backdrop-blur-sm animate-fade-in p-4">
+                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl flex flex-col border border-slate-200 overflow-hidden">
                         {/* Header Box */}
-                        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-white relative">
-                            <div className="flex items-center gap-12">
-                                <div>
-                                    <p className="text-[11px] text-slate-400 font-semibold mb-1 uppercase tracking-wider">Nomlar</p>
-                                    <h3 className="text-[15px] font-bold text-slate-800">{formData.name || 'Archives'}</h3>
+                        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-gradient-to-r from-slate-50 to-blue-50/40">
+                            <div className="flex items-center gap-3">
+                                <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-500/25">
+                                    <ChefHat size={20} />
                                 </div>
                                 <div>
-                                    <p className="text-[11px] text-slate-400 font-semibold mb-1 uppercase tracking-wider">Sotish narxi</p>
-                                    <h3 className="text-[15px] font-bold text-slate-800">{formData.price ? formData.price.toLocaleString("uz-UZ") : '0'}</h3>
-                                </div>
-                                <div>
-                                    <p className="text-[11px] text-slate-400 font-semibold mb-1 uppercase tracking-wider">Tannarx</p>
-                                    <h3 className="text-[15px] font-bold text-slate-800">{formData.cost ? formData.cost.toLocaleString("uz-UZ") : '0'}</h3>
+                                    <div className="flex items-center gap-2">
+                                        <h3 className="text-base font-extrabold text-slate-900">Kulinar Tex-Karta</h3>
+                                        <span className="text-[10px] font-black uppercase tracking-wider bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full">
+                                            Brutto / Netto
+                                        </span>
+                                    </div>
+                                    <p className="text-xs text-slate-500 font-medium mt-0.5">
+                                        Taom: <b className="text-slate-800">{formData.name || "Nomsiz taom"}</b>
+                                    </p>
                                 </div>
                             </div>
-                            <button onClick={() => setIsRecipeModalOpen(false)} className="w-8 h-8 flex items-center justify-center bg-slate-100 text-slate-600 hover:bg-slate-200 rounded-full transition">
+                            <button onClick={() => setIsRecipeModalOpen(false)} className="w-8 h-8 flex items-center justify-center bg-white text-slate-600 hover:bg-slate-100 rounded-full transition border border-slate-200">
                                 <X size={16} strokeWidth={2.5} />
                             </button>
                         </div>
 
-                        {/* Form Box */}
-                        <div className="p-6 bg-white flex items-end gap-5 overflow-y-auto pb-8">
-                            <div className="flex-[1.2]">
-                                <label className="block text-xs font-bold text-slate-700 mb-2">Ombor</label>
-                                <select value={recipeForm.ombor} onChange={e => setRecipeForm({ ...recipeForm, ombor: e.target.value })} className="w-full border border-slate-200 rounded-lg px-2 py-2 text-sm outline-none focus:border-[#007bff] text-slate-500 bg-white shadow-sm font-medium">
-                                    <option value="">Omborni tanlang</option>
-                                    <option value="main">Asosiy ombor</option>
-                                </select>
-                            </div>
-                            <div className="flex-1">
-                                <label className="block text-xs font-bold text-slate-700 mb-2">Turi</label>
-                                <select value={recipeForm.turi} onChange={e => setRecipeForm({ ...recipeForm, turi: e.target.value })} className="w-full border border-slate-200 rounded-lg px-2 py-2 text-sm outline-none focus:border-[#007bff] text-slate-600 bg-white shadow-sm font-medium">
-                                    <option value="xomashyo">Xomashyo</option>
-                                    <option value="yarim_tayyor">Yarim tayyor</option>
-                                </select>
-                            </div>
-                            <div className="flex-[1.8]">
-                                <label className="block text-xs font-bold text-slate-700 mb-2">Mahsulot</label>
-                                <select value={recipeForm.xomashyoId} onChange={e => setRecipeForm({ ...recipeForm, xomashyoId: e.target.value })} className="w-full border border-slate-200 rounded-lg px-2 py-2 text-sm outline-none focus:border-[#007bff] text-[#007bff] bg-white shadow-sm font-medium">
-                                    <option value="" className="text-slate-400">Tanlang</option>
-                                    {dbXomashyo.map(x => <option key={x.id} value={x.id} className="text-slate-800">{x.name}</option>)}
-                                </select>
-                            </div>
-                            <div className="flex-1">
-                                <label className="block text-xs font-bold text-slate-700 mb-2">Miqdor <span className="text-[#e3342f]">*</span></label>
-                                <div className="flex border border-slate-200 rounded-lg overflow-hidden focus-within:border-[#007bff] transition shadow-sm bg-white">
-                                    <input type="number" step="any" placeholder="Kiritish" value={recipeForm.amount} onChange={e => setRecipeForm({ ...recipeForm, amount: e.target.value })} className="w-full px-2 py-2 outline-none text-sm min-w-0 font-medium placeholder:text-slate-300" />
-                                    <div className="bg-[#f8fafc] flex items-center justify-center px-2 text-xs font-bold text-slate-400 border-l border-slate-200 min-w-[50px]">
-                                        {recipeForm.xomashyoId ? (dbXomashyo.find(x => x.id === recipeForm.xomashyoId)?.unit || '') : ''}
+                        {/* Form Content */}
+                        <div className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
+                            {/* Row 1: Ingredient Type Toggle + Ingredient selector */}
+                            <div className="space-y-3">
+                                {/* Type Toggle */}
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-700 mb-1.5">Masalliq turi</label>
+                                    <div className="flex bg-slate-100 p-0.5 rounded-xl text-xs font-bold w-full">
+                                        <button
+                                            type="button"
+                                            onClick={() => setRecipeForm(prev => ({ ...prev, ingredientType: "xomashyo", turi: "xomashyo", xomashyoId: "" }))}
+                                            className={`flex-1 py-2 rounded-lg transition flex items-center justify-center gap-1.5 ${
+                                                recipeForm.ingredientType === "xomashyo"
+                                                    ? "bg-white text-blue-700 shadow-sm border border-blue-200"
+                                                    : "text-slate-500 hover:text-slate-700"
+                                            }`}
+                                        >
+                                            <span>🥕</span> Xomashyo (Xom mahsulot)
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setRecipeForm(prev => ({ ...prev, ingredientType: "polfabrikat", turi: "polfabrikat", xomashyoId: "" }))}
+                                            className={`flex-1 py-2 rounded-lg transition flex items-center justify-center gap-1.5 ${
+                                                recipeForm.ingredientType === "polfabrikat"
+                                                    ? "bg-white text-orange-700 shadow-sm border border-orange-200"
+                                                    : "text-slate-500 hover:text-slate-700"
+                                            }`}
+                                        >
+                                            <span>🍲</span> Polfabrikat (Tayyorlangan)
+                                        </button>
+                                    </div>
+                                    {recipeForm.ingredientType === "polfabrikat" && (
+                                        <p className="text-[10px] text-orange-600 font-semibold mt-1 bg-orange-50 px-2 py-1 rounded-lg border border-orange-100">
+                                            ⚡ Polfabrikat tanlanganda, ishlab chiqarish aktida polfabrikat ombori ayiriladi va porsiya soni avtomatik hisoblanadi
+                                        </p>
+                                    )}
+                                </div>
+
+                                {/* Ingredient Selector */}
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                    <div className="sm:col-span-2">
+                                        <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                                            {recipeForm.ingredientType === "polfabrikat" ? "Polfabrikat" : "Xomashyo"}{" "}
+                                            <span className="text-red-500">*</span>
+                                        </label>
+                                        <select
+                                            value={recipeForm.xomashyoId}
+                                            onChange={e => {
+                                                const newId = e.target.value;
+                                                setRecipeForm(prev => {
+                                                    const bNum = parseFloat(prev.brutto);
+                                                    const lNum = parseFloat(prev.lossPercent) || 0;
+                                                    const nNum = (!isNaN(bNum) && bNum >= 0) ? (bNum * (1 - lNum / 100)).toFixed(3).replace(/\.?0+$/, '') : "";
+                                                    return { ...prev, xomashyoId: newId, netto: nNum };
+                                                });
+                                            }}
+                                            className={`w-full bg-slate-50 border rounded-xl px-3.5 py-2.5 text-xs outline-none font-bold text-slate-900 transition shadow-xs ${
+                                                recipeForm.ingredientType === "polfabrikat"
+                                                    ? "border-orange-300 focus:bg-white focus:border-orange-500"
+                                                    : "border-slate-300 focus:bg-white focus:border-blue-600"
+                                            }`}
+                                        >
+                                            <option value="">{recipeForm.ingredientType === "polfabrikat" ? "Polfabrikatni" : "Xomashyoni"} tanlang...</option>
+                                            {dbXomashyo
+                                                .filter(x => {
+                                                    if (recipeForm.ingredientType === "polfabrikat") return x.type === "polfabrikat";
+                                                    return x.type !== "polfabrikat";
+                                                })
+                                                .map(x => (
+                                                    <option key={x.id} value={x.id}>
+                                                        {x.name} ({x.price ? x.price.toLocaleString("uz-UZ") : 0} so'm / {x.unit})
+                                                    </option>
+                                                ))
+                                            }
+                                        </select>
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-xs font-bold text-slate-700 mb-1.5">Ombor</label>
+                                        <select
+                                            value={recipeForm.ombor}
+                                            onChange={e => setRecipeForm({ ...recipeForm, ombor: e.target.value })}
+                                            className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-xs outline-none focus:bg-white focus:border-blue-600 font-medium text-slate-700 transition shadow-xs"
+                                        >
+                                            <option value="main">Asosiy Ombor</option>
+                                            <option value="zaxira">Zaxira Ombor</option>
+                                            <option value="kuxnya">Oshxona Ombori</option>
+                                        </select>
                                     </div>
                                 </div>
                             </div>
-                            <div>
-                                <button type="button" onClick={() => {
-                                    if (!recipeForm.xomashyoId || !recipeForm.amount) return;
-                                    const current = formData.recipes || [];
-                                    const newRecipes = [...current, { xomashyoId: recipeForm.xomashyoId, amount: Number(recipeForm.amount) }];
-                                    setFormData({ ...formData, recipes: newRecipes });
-                                    updateCalculatedCost(newRecipes, formData.autoCalculate || false);
-                                    setRecipeForm({ ...recipeForm, xomashyoId: "", amount: "" });
-                                    setIsRecipeModalOpen(false);
-                                }} className="px-6 py-2.5 bg-[#007bff] text-white rounded-md text-[13px] font-bold hover:bg-[#0069d9] transition shadow-sm whitespace-nowrap h-[38px] flex items-center">
-                                    Qo'shish
-                                </button>
+
+                            {/* Row 2: 3-Tier Culinary Engine (Brutto -> Chiqit % -> Netto) */}
+                            <div className="bg-slate-50/80 border border-slate-200/90 rounded-2xl p-4">
+                                <div className="flex items-center justify-between mb-3">
+                                    <span className="text-xs font-extrabold text-slate-700 flex items-center gap-1.5">
+                                        <Scale size={14} className="text-blue-600" />
+                                        Og'irlik va Tozalash Me'yorlari (Tex-karta)
+                                    </span>
+                                    <span className="text-[10px] text-blue-600 font-bold bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">
+                                        Avto-kalkulyatsiya
+                                    </span>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                    {/* 1. Brutto */}
+                                    <div className="bg-white p-3 rounded-xl border border-blue-200 shadow-2xs">
+                                        <div className="flex items-center justify-between mb-1">
+                                            <label className="text-[11px] font-extrabold text-blue-900">
+                                                1. Brutto (Xom) <span className="text-red-500">*</span>
+                                            </label>
+                                            <span className="text-[9px] font-bold text-blue-600 bg-blue-50 px-1.5 py-0.2 rounded">
+                                                Ombor sarfi
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center mt-1.5">
+                                            <input
+                                                type="number"
+                                                step="any"
+                                                placeholder="0.000"
+                                                value={recipeForm.brutto}
+                                                onChange={e => handleBruttoChange(e.target.value)}
+                                                className="w-full text-sm font-extrabold text-slate-900 outline-none placeholder:text-slate-300"
+                                            />
+                                            <span className="text-xs font-bold text-slate-400 shrink-0 ml-1">
+                                                {recipeForm.xomashyoId ? (dbXomashyo.find(x => x.id === recipeForm.xomashyoId)?.unit || 'kg') : 'kg'}
+                                            </span>
+                                        </div>
+                                        <p className="text-[9px] text-slate-400 mt-1">Ombordan yechiladigan xom vazn</p>
+                                    </div>
+
+                                    {/* 2. Chiqit % */}
+                                    <div className="bg-white p-3 rounded-xl border border-amber-200 shadow-2xs">
+                                        <div className="flex items-center justify-between mb-1">
+                                            <label className="text-[11px] font-extrabold text-amber-900">
+                                                2. Chiqit / Yo'qotish
+                                            </label>
+                                            <span className="text-[9px] font-bold text-amber-600 bg-amber-50 px-1.5 py-0.2 rounded">
+                                                Sovuq ishlov
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center mt-1.5">
+                                            <input
+                                                type="number"
+                                                step="any"
+                                                placeholder="0"
+                                                value={recipeForm.lossPercent}
+                                                onChange={e => handleLossPercentChange(e.target.value)}
+                                                className="w-full text-sm font-extrabold text-amber-900 outline-none placeholder:text-slate-300"
+                                            />
+                                            <span className="text-xs font-extrabold text-amber-600 shrink-0 ml-1">%</span>
+                                        </div>
+                                        {/* Quick preset chips */}
+                                        <div className="flex flex-wrap gap-1 mt-1.5">
+                                            {[0, 10, 15, 20, 25].map(pct => (
+                                                <button
+                                                    key={pct}
+                                                    type="button"
+                                                    onClick={() => handleLossPercentChange(String(pct))}
+                                                    className={`text-[9px] px-1.5 py-0.5 rounded font-bold transition ${
+                                                        recipeForm.lossPercent === String(pct)
+                                                            ? 'bg-amber-500 text-white'
+                                                            : 'bg-slate-100 text-slate-600 hover:bg-amber-100'
+                                                    }`}
+                                                >
+                                                    {pct}%
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    {/* 3. Netto */}
+                                    <div className="bg-white p-3 rounded-xl border border-emerald-200 shadow-2xs">
+                                        <div className="flex items-center justify-between mb-1">
+                                            <label className="text-[11px] font-extrabold text-emerald-900">
+                                                3. Netto (Sof)
+                                            </label>
+                                            <span className="text-[9px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded">
+                                                Taomdagi vazn
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center mt-1.5">
+                                            <input
+                                                type="number"
+                                                step="any"
+                                                placeholder="0.000"
+                                                value={recipeForm.netto}
+                                                onChange={e => handleNettoChange(e.target.value)}
+                                                className="w-full text-sm font-extrabold text-emerald-800 outline-none placeholder:text-slate-300"
+                                            />
+                                            <span className="text-xs font-bold text-emerald-600 shrink-0 ml-1">
+                                                {recipeForm.xomashyoId ? (dbXomashyo.find(x => x.id === recipeForm.xomashyoId)?.unit || 'kg') : 'kg'}
+                                            </span>
+                                        </div>
+                                        <p className="text-[9px] text-slate-400 mt-1">Tozalangan sof mahsulot</p>
+                                    </div>
+                                </div>
                             </div>
+
+                            {/* Row 3: Live Executive Calculation Card */}
+                            {recipeForm.xomashyoId && (
+                                (() => {
+                                    const selX = dbXomashyo.find(x => x.id === recipeForm.xomashyoId);
+                                    const b = parseFloat(recipeForm.brutto) || 0;
+                                    const l = parseFloat(recipeForm.lossPercent) || 0;
+                                    const n = parseFloat(recipeForm.netto) || (b * (1 - l / 100));
+                                    const cost = Math.round(b * (selX?.price || 0));
+                                    const waste = (b - n) > 0 ? (b - n) : 0;
+                                    return (
+                                        <div className="bg-gradient-to-r from-blue-50/70 via-indigo-50/50 to-slate-50 border border-blue-200/70 rounded-2xl p-3.5">
+                                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                                                <div className="bg-white/80 p-2 rounded-xl border border-blue-100">
+                                                    <span className="text-[10px] text-slate-500 font-semibold block">Ombor chiqimi (Brutto)</span>
+                                                    <span className="text-xs font-black text-blue-700">
+                                                        {b} {selX?.unit}
+                                                    </span>
+                                                </div>
+                                                <div className="bg-white/80 p-2 rounded-xl border border-amber-100">
+                                                    <span className="text-[10px] text-slate-500 font-semibold block">Chiqit (Yo'qotish)</span>
+                                                    <span className="text-xs font-black text-amber-700">
+                                                        {waste.toFixed(3).replace(/\.?0+$/, '')} {selX?.unit} ({l}%)
+                                                    </span>
+                                                </div>
+                                                <div className="bg-white/80 p-2 rounded-xl border border-emerald-100">
+                                                    <span className="text-[10px] text-slate-500 font-semibold block">Sof vazn (Netto)</span>
+                                                    <span className="text-xs font-black text-emerald-700">
+                                                        {Number(n).toFixed(3).replace(/\.?0+$/, '')} {selX?.unit}
+                                                    </span>
+                                                </div>
+                                                <div className="bg-white/80 p-2 rounded-xl border border-indigo-100">
+                                                    <span className="text-[10px] text-slate-500 font-semibold block">Masalliq tannarxi</span>
+                                                    <span className="text-xs font-black text-indigo-700">
+                                                        {cost.toLocaleString("uz-UZ")} so'm
+                                                    </span>
+                                                </div>
+                                            </div>
+                                            <p className="text-[10px] text-slate-500 text-center mt-2.5">
+                                                💡 <b>Kulinar qoida:</b> Tannarx <b>Brutto ({b} {selX?.unit}) × Narx ({selX?.price?.toLocaleString("uz-UZ")} so'm)</b> bo'yicha hisoblanadi, chunki restoran to'liq xom mahsulotni sotib oladi.
+                                            </p>
+                                        </div>
+                                    );
+                                })()
+                            )}
+                        </div>
+
+                        {/* Footer */}
+                        <div className="flex items-center justify-end gap-3 px-6 py-3.5 border-t border-slate-100 bg-slate-50 shrink-0">
+                            <button
+                                type="button"
+                                onClick={() => setIsRecipeModalOpen(false)}
+                                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-200/70 rounded-xl transition"
+                            >
+                                Bekor qilish
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    if (!recipeForm.xomashyoId || (!recipeForm.brutto && !recipeForm.netto)) {
+                                        alert("Iltimos, xomashyo va miqdorini (Brutto yoki Netto) kiriting!");
+                                        return;
+                                    }
+                                    const bruttoVal = parseFloat(recipeForm.brutto) || parseFloat(recipeForm.netto) || 0;
+                                    const lossVal = parseFloat(recipeForm.lossPercent) || 0;
+                                    const nettoVal = parseFloat(recipeForm.netto) || (bruttoVal * (1 - lossVal / 100));
+                                    const selX = dbXomashyo.find(x => x.id === recipeForm.xomashyoId);
+                                    const ingCost = Math.round(bruttoVal * (selX?.price || 0));
+
+                                    const newIngredient: RecipeIngredient = {
+                                        xomashyoId: recipeForm.xomashyoId,
+                                        amount: bruttoVal,
+                                        brutto: bruttoVal,
+                                        lossPercent: lossVal,
+                                        netto: Number(nettoVal.toFixed(3)),
+                                        cost: ingCost,
+                                        ingredientType: recipeForm.ingredientType || "xomashyo"  // polfabrikat | xomashyo
+                                    } as any;
+
+                                    const current = formData.recipes || [];
+                                    const existingIdx = current.findIndex(r => r.xomashyoId === recipeForm.xomashyoId);
+                                    let newRecipes: RecipeIngredient[];
+                                    if (existingIdx >= 0) {
+                                        newRecipes = [...current];
+                                        newRecipes[existingIdx] = newIngredient;
+                                    } else {
+                                        newRecipes = [...current, newIngredient];
+                                    }
+
+                                    setFormData({ ...formData, recipes: newRecipes });
+                                    updateCalculatedCost(newRecipes, formData.autoCalculate ?? true);
+                                    setRecipeForm({
+                                        ombor: "main",
+                                        turi: "xomashyo",
+                                        ingredientType: "xomashyo",
+                                        xomashyoId: "",
+                                        brutto: "",
+                                        lossPercent: "0",
+                                        netto: "",
+                                        cookingLossPercent: "0",
+                                        vixod: "",
+                                    });
+                                    setIsRecipeModalOpen(false);
+                                }}
+                                className="px-5 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-xl text-xs font-black shadow-md shadow-blue-500/25 hover:shadow-lg transition flex items-center gap-1.5"
+                            >
+                                <Check size={14} strokeWidth={2.5} />
+                                <span>Retseptga kiritish</span>
+                            </button>
                         </div>
                     </div>
                 </div>,
@@ -1098,12 +1798,31 @@ export default function TaomlarPage() {
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => {
-                                        if (newMenuName.trim()) {
-                                            const newId = "cat_" + Date.now();
-                                            const newCat = { id: newId, name: newMenuName.trim() };
-                                            setDbCategories(prev => [...prev, newCat]);
-                                            setFormData({ ...formData, categoryId: newId });
+                                    onClick={async () => {
+                                        const trimmed = newMenuName.trim();
+                                        if (!trimmed) return;
+                                        try {
+                                            const res = await fetch("/api/eviko/categories", {
+                                                method: "POST",
+                                                headers: { "Content-Type": "application/json" },
+                                                body: JSON.stringify({ name: trimmed, type: "taom" })
+                                            });
+                                            const resData = await res.json();
+                                            const newId = resData.id || ("cat_" + Date.now());
+                                            const newCat = { id: newId, name: trimmed };
+                                            setDbCategories(prev => {
+                                                const exists = prev.some(c => c.id === newId || c.name.toLowerCase() === trimmed.toLowerCase());
+                                                if (exists) return prev;
+                                                return [...prev, newCat];
+                                            });
+                                            setFormData(prev => ({ ...prev, categoryId: newId }));
+                                            setNewMenuName("");
+                                            setIsNewMenuModalOpen(false);
+                                        } catch (err) {
+                                            console.error("Yangi menyu qo'shishda xato:", err);
+                                            const fallbackId = "cat_" + Date.now();
+                                            setDbCategories(prev => [...prev, { id: fallbackId, name: trimmed }]);
+                                            setFormData(prev => ({ ...prev, categoryId: fallbackId }));
                                             setNewMenuName("");
                                             setIsNewMenuModalOpen(false);
                                         }
