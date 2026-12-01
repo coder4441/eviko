@@ -1912,6 +1912,27 @@ export default function UbtPosPage() {
     const [showLanDiscover, setShowLanDiscover] = useState(false);
     const [showProfileMenu, setShowProfileMenu] = useState(false);
     const [showRefundModal, setShowRefundModal] = useState(false);
+    const [showScreensaver, setShowScreensaver] = useState(false);
+
+    // ─── Auth Guard: sessiya yo'q bo'lsa login sahifasiga yo'naltirish ───────
+    useEffect(() => {
+        if (store.kassirSession || showScreensaver) return;
+        // Agar offline bo'lsa va deviceSession bo'lsa — ishlayveradi
+        if (typeof navigator !== "undefined" && !navigator.onLine && store.deviceSession) return;
+        let cancelled = false;
+        fetch("/api/auth/me", { cache: "no-store" })
+            .then(r => {
+                if (!cancelled && !r.ok) {
+                    router.replace("/kassa/login");
+                }
+            })
+            .catch(() => {
+                if (!cancelled && !store.deviceSession) {
+                    router.replace("/kassa/login");
+                }
+            });
+        return () => { cancelled = true; };
+    }, [store.kassirSession, store.deviceSession, showScreensaver, router]);
 
     // ─── POS REJIMI: KLASSIK / R-KEEPER ──────────────────────────────────────
     const [uiMode, setUiModeRaw] = useState<PosUiMode>(() => {
@@ -3027,6 +3048,11 @@ export default function UbtPosPage() {
                     };
                 });
                 setReportData(formatted);
+            } else if (res.status === 401) {
+                setShowOtchotModal(false);
+                setShowZakazModal(false);
+                useStore.getState().setKassirSession(null);
+                router.replace("/kassa/login");
             } else {
                 const errTxt = await res.text();
                 window.alert(`Xatolik: API javobi qoniqarsiz (Status: ${res.status}). ${errTxt}`);
@@ -3294,7 +3320,6 @@ export default function UbtPosPage() {
     }, []);
 
     // Qulf: sessiya tozalanadi, reklama ekrani chiqadi; 2 marta tegilganda login sahifasi ochiladi
-    const [showScreensaver, setShowScreensaver] = useState(false);
     const logout = () => { store.setKassirSession(null); setShowScreensaver(true); };
 
     // Load available printers for printer picker
